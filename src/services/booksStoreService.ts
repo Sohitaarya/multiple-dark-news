@@ -8,6 +8,7 @@ import {
   BookDefinition,
   BookOrderRecord,
   DEFAULT_SELLER_CONFIG,
+  DownloadSupportClaim,
   PaymentMethodKind,
   SellerPaymentConfig,
   sanitizeBookSlug,
@@ -20,6 +21,7 @@ const BOOKS_DELETED_KEY = 'mdn_books_deleted_ids_v1';
 const SELLER_CONFIG_KEY = 'mdn_books_seller_config_v1';
 const ACCESS_CODE_HASH_KEY = 'mdn_books_access_code_hash_v1';
 const BOOK_ORDERS_KEY = 'mdn_books_orders_v1';
+const SUPPORT_CLAIMS_KEY = 'mdn_books_support_claims_v1';
 
 const IDB_NAME = 'mdn_pdf_books_db';
 const IDB_STORE = 'pdf_blobs';
@@ -260,42 +262,155 @@ export function getBookOrders(): BookOrderRecord[] {
   }
 }
 
-export function isBookUnlocked(bookId: string): boolean {
+export function getActiveOrderForBook(bookId: string): BookOrderRecord | undefined {
   const orders = getBookOrders();
-  return orders.some((o) => o.bookId === bookId);
+  return orders.find((o) => o.bookId === bookId && (o.downloadsUsed || 0) < (o.maxDownloads || 1));
+}
+
+export function isBookUnlocked(bookId: string): boolean {
+  return Boolean(getActiveOrderForBook(bookId));
 }
 
 export function recordBookOrder(input: {
+  orderId?: string;
   book: BookDefinition;
   buyerName: string;
   buyerEmail: string;
+  buyerPhone?: string;
   paymentMethod: PaymentMethodKind;
   referenceCode: string;
   amountLabel: string;
+  downloadsUsed?: number;
+  maxDownloads?: number;
+  downloadToken?: string;
 }): BookOrderRecord {
   const record: BookOrderRecord = {
-    orderId: `MDN-BK-${Date.now().toString(36).toUpperCase()}`,
+    orderId: input.orderId || `MDN-BK-${Date.now().toString(36).toUpperCase()}`,
     bookId: input.book.id,
     bookSlug: input.book.slug,
     bookTitle: input.book.title,
     buyerName: input.buyerName,
     buyerEmail: input.buyerEmail,
+    buyerPhone: input.buyerPhone || '',
     paymentMethod: input.paymentMethod,
     referenceCode: input.referenceCode,
     amountLabel: input.amountLabel,
+    downloadsUsed: input.downloadsUsed ?? 0,
+    maxDownloads: input.maxDownloads ?? 1,
+    downloadToken: input.downloadToken,
     createdAt: new Date().toISOString(),
   };
 
   if (typeof window !== 'undefined') {
     try {
       const existing = getBookOrders();
-      const updated = [record, ...existing.filter((o) => o.bookId !== input.book.id).slice(0, 49)];
+      const updated = [record, ...existing.filter((o) => o.orderId !== record.orderId)].slice(0, 50);
       localStorage.setItem(BOOK_ORDERS_KEY, JSON.stringify(updated));
     } catch {
       // ignore
     }
   }
   return record;
+}
+
+export function markBookOrderDownloaded(orderIdOrBookId: string): BookOrderRecord[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const existing = getBookOrders();
+    let updatedFirst = false;
+    const next = existing.map((o) => {
+      if (!updatedFirst && (o.orderId === orderIdOrBookId || o.bookId === orderIdOrBookId)) {
+        updatedFirst = true;
+        return {
+          ...o,
+          downloadsUsed: Math.max(1, (o.downloadsUsed || 0) + 1),
+          maxDownloads: o.maxDownloads || 1,
+          downloadToken: undefined,
+        };
+      }
+      return o;
+    });
+    localStorage.setItem(BOOK_ORDERS_KEY, JSON.stringify(next));
+    return next;
+  } catch {
+    return getBookOrders();
+  }
+}
+
+export function getLocalSupportClaims(): DownloadSupportClaim[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(SUPPORT_CLAIMS_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalSupportClaim(claim: DownloadSupportClaim): DownloadSupportClaim[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const existing = getLocalSupportClaims();
+    const next = [claim, ...existing.filter((c) => c.claimId !== claim.claimId)].slice(0, 100);
+    localStorage.setItem(SUPPORT_CLAIMS_KEY, JSON.stringify(next));
+    return next;
+  } catch {
+    return getLocalSupportClaims();
+  }
+}
+
+export async function submitDownloadSupportClaim(input: {
+  bookId: string;
+  bookSlug?: string;
+  bookTitle?: string;
+  buyerEmail: string;
+  buyerPhone: string;
+  paymentMethod?: string;
+  referenceCode?: string;
+  note?: string;
+}): Promise<{ success: boolean; claim?: DownloadSupportClaim; errors?: string[]; message?: string }> {
+  try {
+    const res = await fetch('/api/books/support-claim', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      success?: boolean;
+      claim?: DownloadSupportClaim;
+      errors?: string[];
+      error?: string;
+      message?: string;
+    };
+    if (res.ok && data.success && data.claim) {
+      saveLocalSupportClaim(data.claim);
+      return { success: true, claim: data.claim, message: data.message };
+    }
+    return {
+      success: false,
+      errors: data.errors || [data.error || 'Could not submit payment help request.'],
+    };
+  } catch {
+    const fallbackClaim: DownloadSupportClaim = {
+      claimId: `MDN-CLM-${Date.now().toString(36).toUpperCase()}`,
+      bookId: input.bookId || 'unknown',
+      bookSlug: input.bookSlug || 'unknown',
+      bookTitle: input.bookTitle || 'PDF Book Order',
+      buyerEmail: input.buyerEmail.trim().toLowerCase(),
+      buyerPhone: input.buyerPhone.replace(/[^0-9]/g, ''),
+      paymentMethod: input.paymentMethod || 'UPI_UTR',
+      referenceCode: input.referenceCode?.trim() || '',
+      note: input.note?.trim() || 'Payment completed but PDF download did not start.',
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+    };
+    saveLocalSupportClaim(fallbackClaim);
+    return {
+      success: true,
+      claim: fallbackClaim,
+      message: 'Saved request for admin review.',
+    };
+  }
 }
 
 export async function fetchServerBooksCatalog(): Promise<BookDefinition[] | null> {

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowRight,
   BookOpen,
@@ -16,6 +17,7 @@ import {
   Lock,
   Mail,
   MessageSquare,
+  Phone,
   QrCode,
   Search,
   ShieldCheck,
@@ -38,16 +40,21 @@ import {
   formatBookPrice,
   getBookBySlugFromList,
   sanitizeBookSlug,
+  validateBuyerContact,
   validateOrderVerification,
+  validateSupportClaimInput,
 } from '../../data/booksCatalogData';
 import {
   fetchServerBooksCatalog,
+  getActiveOrderForBook,
   getBookOrders,
   getBooksCatalog,
   getSellerPaymentConfig,
   getUploadedPdfBlob,
   isBookUnlocked,
+  markBookOrderDownloaded,
   recordBookOrder,
+  submitDownloadSupportClaim,
   verifySellerAccessCode,
 } from '../../services/booksStoreService';
 import { generateBookPdfBytes, triggerPdfDownload } from '../../utils/pdfBookGenerator';
@@ -114,14 +121,30 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
   const [stripeRedirectUrl, setStripeRedirectUrl] = useState<string>('');
   const [buyerName, setBuyerName] = useState('');
   const [buyerEmail, setBuyerEmail] = useState('');
+  const [buyerPhone, setBuyerPhone] = useState('');
   const [referenceCode, setReferenceCode] = useState('');
   const [upiQrDataUrl, setUpiQrDataUrl] = useState<string>('');
   const [upiQrViewMode, setUpiQrViewMode] = useState<'official' | 'amount'>('official');
+  const [upiAppLaunched, setUpiAppLaunched] = useState(false);
   const [checkoutErrors, setCheckoutErrors] = useState<string[]>([]);
   const [checkoutBusy, setCheckoutBusy] = useState(false);
   const [latestOrder, setLatestOrder] = useState<{ order: BookOrderRecord; downloadToken?: string } | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+
+  // Failed-download payment claim modal -> routes to Admin Panel
+  const [isSupportClaimOpen, setIsSupportClaimOpen] = useState(false);
+  const [supportBookId, setSupportBookId] = useState('');
+  const [supportEmail, setSupportEmail] = useState('');
+  const [supportPhone, setSupportPhone] = useState('');
+  const [supportRef, setSupportRef] = useState('');
+  const [supportNote, setSupportNote] = useState('');
+  const [supportErrors, setSupportErrors] = useState<string[]>([]);
+  const [supportBusy, setSupportBusy] = useState(false);
+  const [supportSuccess, setSupportSuccess] = useState<{ claimId: string; message?: string } | null>(null);
+
+  const emailInputRef = useRef<HTMLInputElement | null>(null);
+  const phoneInputRef = useRef<HTMLInputElement | null>(null);
 
   // Merge server catalog, seller config & active payment gateways (Razorpay + Stripe)
   useEffect(() => {
@@ -205,17 +228,26 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
         }
         const matched = books.find((b) => b.id === data.order?.bookId) || books[0];
         const saved = recordBookOrder({
+          orderId: data.order.orderId,
           book: matched,
           buyerName: data.order.buyerName,
           buyerEmail: data.order.buyerEmail,
+          buyerPhone: data.order.buyerPhone || '',
           paymentMethod: 'PAYMENT_LINK',
           referenceCode: data.order.referenceCode,
           amountLabel: data.order.amountLabel,
+          downloadToken: data.downloadToken,
         });
         setOrders(getBookOrders());
         setCheckoutBook(matched);
         setLatestOrder({ order: saved, downloadToken: data.downloadToken });
-        setStatusMessage(`Payment verified via Stripe! "${matched.title}" is now unlocked for instant download.`);
+        setStatusMessage(`Payment verified via Stripe! Auto-downloading your 1-time PDF copy of "${matched.title}"...`);
+        void handleDownloadBookPdf(matched, 'full', {
+          buyerName: saved.buyerName,
+          buyerEmail: saved.buyerEmail,
+          orderId: saved.orderId,
+          downloadToken: data.downloadToken,
+        });
       })
       .catch(() => {
         if (active) setStatusMessage('Network error while verifying Stripe payment.');
@@ -262,62 +294,199 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
       .catch(() => setUpiQrDataUrl(''));
   }, [upiPaymentUri]);
 
+  const contactCheck = useMemo(
+    () => validateBuyerContact({ buyerName, buyerEmail, buyerPhone }),
+    [buyerName, buyerEmail, buyerPhone]
+  );
+
+  const openSupportClaimForBook = (book?: BookDefinition) => {
+    const defaultBook =
+      book ||
+      checkoutBook ||
+      selectedBook ||
+      books.find((b) => b.published && (b.priceInr > 0 || b.priceUsd > 0)) ||
+      books[0];
+    setSupportBookId(defaultBook?.id || '');
+    setSupportEmail((prev) => prev || buyerEmail);
+    setSupportPhone((prev) => prev || buyerPhone);
+    setSupportRef((prev) => prev || referenceCode || latestOrder?.order.referenceCode || '');
+    setSupportNote('');
+    setSupportErrors([]);
+    setSupportSuccess(null);
+    setIsSupportClaimOpen(true);
+  };
+
+  const handleSupportClaimSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSupportErrors([]);
+    const check = validateSupportClaimInput({
+      buyerEmail: supportEmail,
+      buyerPhone: supportPhone,
+      bookId: supportBookId,
+      referenceCode: supportRef,
+      note: supportNote,
+    });
+    if (!check.valid) {
+      setSupportErrors(check.errors);
+      return;
+    }
+    const matched = books.find((b) => b.id === check.sanitized.bookId) || books[0];
+    setSupportBusy(true);
+    try {
+      const res = await submitDownloadSupportClaim({
+        bookId: matched?.id || check.sanitized.bookId || 'unknown',
+        bookSlug: matched?.slug || 'unknown',
+        bookTitle: matched?.title || 'PDF Book Order',
+        buyerEmail: check.sanitized.buyerEmail,
+        buyerPhone: check.sanitized.buyerPhone,
+        paymentMethod: checkoutMethod,
+        referenceCode: check.sanitized.referenceCode,
+        note: check.sanitized.note || 'Payment done, PDF download did not complete.',
+      });
+      if (!res.success || !res.claim) {
+        setSupportErrors(res.errors || ['Could not submit your claim. Please check Email and Phone number.']);
+        return;
+      }
+      setSupportSuccess({
+        claimId: res.claim.claimId,
+        message: res.message || 'Your Email & Phone details are saved in Admin Panel.',
+      });
+      setStatusMessage(`Support ticket #${res.claim.claimId} sent to Admin Panel for verification.`);
+    } finally {
+      setSupportBusy(false);
+    }
+  };
+
   const handleDownloadBookPdf = async (
     book: BookDefinition,
     mode: 'sample' | 'full',
     orderInfo?: { buyerName?: string; buyerEmail?: string; orderId?: string; downloadToken?: string }
-  ) => {
+  ): Promise<boolean> => {
     const busyKey = `${book.id}:${mode}`;
     setDownloadingId(busyKey);
+    const isPaidBook = book.priceInr > 0 || book.priceUsd > 0;
     try {
       const slug = sanitizeBookSlug(book.slug || book.id);
       if (mode === 'full') {
-        // 1. Try IndexedDB uploaded custom PDF binary first
+        const activeOrder = orderInfo?.orderId
+          ? orders.find((o) => o.orderId === orderInfo.orderId)
+          : getActiveOrderForBook(book.id);
+        const tokenToUse = orderInfo?.downloadToken || activeOrder?.downloadToken || '';
+
+        if (isPaidBook && activeOrder && (activeOrder.downloadsUsed || 0) >= (activeOrder.maxDownloads || 1) && !orderInfo?.downloadToken) {
+          const limitMsg =
+            'Only 1 PDF download is allowed per payment. If your PDF did not download properly, submit your Email & Phone via Payment Help.';
+          setStatusMessage(limitMsg);
+          setCheckoutErrors([limitMsg]);
+          return false;
+        }
+
+        const markOneDownloadConsumed = () => {
+          if (!isPaidBook) return;
+          const targetId = orderInfo?.orderId || activeOrder?.orderId || book.id;
+          const nextList = markBookOrderDownloaded(targetId);
+          setOrders(nextList);
+          setLatestOrder((prev) => {
+            if (!prev || prev.order.bookId !== book.id) return prev;
+            if (orderInfo?.orderId && prev.order.orderId !== orderInfo.orderId) return prev;
+            return {
+              order: {
+                ...prev.order,
+                downloadsUsed: Math.max(1, (prev.order.downloadsUsed || 0) + 1),
+                maxDownloads: prev.order.maxDownloads || 1,
+                downloadToken: undefined,
+              },
+              downloadToken: undefined,
+            };
+          });
+        };
+
+        // 1. Try IndexedDB uploaded custom PDF binary first (for admin-uploaded local books)
         const localBlob = await getUploadedPdfBlob(book.id);
         if (localBlob && localBlob.byteLength > 0) {
+          if (isPaidBook && !tokenToUse && !activeOrder) {
+            setStatusMessage('Please complete payment first to download this PDF.');
+            return false;
+          }
           triggerPdfDownload(localBlob, `${slug}.pdf`);
-          setStatusMessage(`Downloaded "${book.title}" (${(localBlob.byteLength / 1024).toFixed(0)} KB PDF).`);
-          return;
+          markOneDownloadConsumed();
+          setStatusMessage(
+            `Downloaded "${book.title}" (${(localBlob.byteLength / 1024).toFixed(0)} KB PDF). 1/1 copy per payment used.`
+          );
+          return true;
         }
-        // 2. Try server/worker uploaded or bundled custom PDF if present
+
+        // 2. For uploaded/bundled PDF books, ALWAYS enforce single-use token verification via /api/books/:slug/pdf
         if (book.hasUploadedPdf || book.sourcePdfUrl) {
-          const tokenParam = orderInfo?.downloadToken ? `?token=${encodeURIComponent(orderInfo.downloadToken)}` : '';
+          const tokenParam = tokenToUse ? `?token=${encodeURIComponent(tokenToUse)}` : '';
           const res = await fetch(`/api/books/${encodeURIComponent(slug)}/pdf${tokenParam}`);
           if (res.ok) {
             const buf = new Uint8Array(await res.arrayBuffer());
             triggerPdfDownload(buf, `${slug}.pdf`);
-            setStatusMessage(`Downloaded "${book.title}" PDF.`);
-            return;
+            markOneDownloadConsumed();
+            setStatusMessage(`Downloaded "${book.title}" PDF (1/1 copy per payment used).`);
+            return true;
           }
-          if (book.sourcePdfUrl) {
-            const staticRes = await fetch(book.sourcePdfUrl);
-            if (staticRes.ok) {
-              const buf = new Uint8Array(await staticRes.arrayBuffer());
-              triggerPdfDownload(buf, `${slug}.pdf`);
-              setStatusMessage(`Downloaded "${book.title}" (${(buf.byteLength / 1024).toFixed(0)} KB PDF).`);
-              return;
+
+          if (isPaidBook) {
+            const errJson = (await res.json().catch(() => ({}))) as { code?: string; error?: string };
+            if (errJson.code === 'DOWNLOAD_LIMIT_REACHED' || res.status === 403) {
+              markOneDownloadConsumed();
+              const msg =
+                errJson.error ||
+                'Only 1 PDF download is allowed per payment. If you did not receive your file, report with Email & Phone.';
+              setStatusMessage(msg);
+              setCheckoutErrors([msg]);
+              return false;
             }
           }
         }
+
+        // 3. Fallback synthesis ONLY for non-uploaded chapter-generated books (never bypasses paid server PDF 403)
+        if (isPaidBook && !activeOrder && !orderInfo?.orderId && !tokenToUse) {
+          setStatusMessage('Please complete payment first to download this PDF.');
+          return false;
+        }
+        const bytes = await generateBookPdfBytes(book, {
+          mode,
+          buyerName: orderInfo?.buyerName,
+          buyerEmail: orderInfo?.buyerEmail,
+          orderId: orderInfo?.orderId,
+        });
+        triggerPdfDownload(bytes, `${slug}.pdf`);
+        markOneDownloadConsumed();
+        setStatusMessage(
+          isPaidBook
+            ? `Downloaded Full PDF Edition of "${book.title}" (1/1 copy per payment used).`
+            : `Downloaded Free PDF Edition of "${book.title}".`
+        );
+        return true;
       }
 
-      // 3. Synthesize rich formatted multi-page PDF via pdf-lib
+      // Sample PDF mode
       const bytes = await generateBookPdfBytes(book, {
-        mode,
+        mode: 'sample',
         buyerName: orderInfo?.buyerName,
         buyerEmail: orderInfo?.buyerEmail,
         orderId: orderInfo?.orderId,
       });
-      const suffix = mode === 'sample' ? '-sample-preview.pdf' : '.pdf';
-      triggerPdfDownload(bytes, `${slug}${suffix}`);
-      setStatusMessage(
-        mode === 'sample'
-          ? `Downloaded Free Sample Preview PDF for "${book.title}".`
-          : `Downloaded Full PDF Edition of "${book.title}".`
-      );
+      triggerPdfDownload(bytes, `${slug}-sample-preview.pdf`);
+      setStatusMessage(`Downloaded Free Sample Preview PDF for "${book.title}".`);
+      return true;
     } finally {
       setDownloadingId(null);
     }
+  };
+
+  const requireValidContactBeforePayment = (): boolean => {
+    if (contactCheck.valid) return true;
+    setCheckoutErrors(contactCheck.errors);
+    if (!buyerEmail.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(buyerEmail.trim())) {
+      emailInputRef.current?.focus();
+    } else {
+      phoneInputRef.current?.focus();
+    }
+    return false;
   };
 
   const openCheckoutForBook = (book: BookDefinition) => {
@@ -325,18 +494,22 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
     setLatestOrder(null);
     setReferenceCode('');
     setStripeRedirectUrl('');
+    setUpiAppLaunched(false);
     const isFree = book.priceInr <= 0 && book.priceUsd <= 0;
     if (isFree) {
       const order = recordBookOrder({
         book,
         buyerName: 'Reader',
         buyerEmail: '',
+        buyerPhone: '',
         paymentMethod: 'FREE',
         referenceCode: 'FREE-EDITION',
         amountLabel: 'Free PDF',
+        downloadsUsed: 0,
+        maxDownloads: 1,
       });
       setOrders(getBookOrders());
-      handleDownloadBookPdf(book, 'full', { orderId: order.orderId });
+      void handleDownloadBookPdf(book, 'full', { orderId: order.orderId });
       return;
     }
 
@@ -367,16 +540,9 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
     e.preventDefault();
     if (!checkoutBook) return;
     setCheckoutErrors([]);
+    if (!requireValidContactBeforePayment()) return;
 
-    const trimmedName = buyerName.trim();
-    const trimmedEmail = buyerEmail.trim().toLowerCase();
-    const errs: string[] = [];
-    if (trimmedName.length < 2) errs.push('Please enter your full name.');
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) errs.push('Please enter a valid email address.');
-    if (errs.length > 0) {
-      setCheckoutErrors(errs);
-      return;
-    }
+    const { buyerName: trimmedName, buyerEmail: trimmedEmail, buyerPhone: cleanPhone } = contactCheck.sanitized;
 
     setCheckoutBusy(true);
     try {
@@ -389,6 +555,7 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
             bookId: checkoutBook.id,
             buyerName: trimmedName,
             buyerEmail: trimmedEmail,
+            buyerPhone: cleanPhone,
           }),
         }),
       ]);
@@ -425,6 +592,7 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
         prefill: {
           name: trimmedName,
           email: trimmedEmail,
+          contact: cleanPhone,
         },
         theme: { color: '#FF2638' },
         modal: {
@@ -443,6 +611,7 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
                 bookId: checkoutBook.id,
                 buyerName: trimmedName,
                 buyerEmail: trimmedEmail,
+                buyerPhone: cleanPhone,
                 razorpay_order_id: resp.razorpay_order_id,
                 razorpay_payment_id: resp.razorpay_payment_id,
                 razorpay_signature: resp.razorpay_signature,
@@ -459,15 +628,24 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
               return;
             }
             const saved = recordBookOrder({
+              orderId: verifyData.order.orderId,
               book: checkoutBook,
               buyerName: verifyData.order.buyerName,
               buyerEmail: verifyData.order.buyerEmail,
+              buyerPhone: verifyData.order.buyerPhone || cleanPhone,
               paymentMethod: 'PAYMENT_LINK',
               referenceCode: verifyData.order.referenceCode,
               amountLabel: verifyData.order.amountLabel,
+              downloadToken: verifyData.downloadToken,
             });
             setOrders(getBookOrders());
             setLatestOrder({ order: saved, downloadToken: verifyData.downloadToken });
+            await handleDownloadBookPdf(checkoutBook, 'full', {
+              buyerName: saved.buyerName,
+              buyerEmail: saved.buyerEmail,
+              orderId: saved.orderId,
+              downloadToken: verifyData.downloadToken,
+            });
           } finally {
             setCheckoutBusy(false);
           }
@@ -489,16 +667,9 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
     if (!checkoutBook) return;
     setCheckoutErrors([]);
     setStripeRedirectUrl('');
+    if (!requireValidContactBeforePayment()) return;
 
-    const trimmedName = buyerName.trim();
-    const trimmedEmail = buyerEmail.trim().toLowerCase();
-    const errs: string[] = [];
-    if (trimmedName.length < 2) errs.push('Please enter your full name.');
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) errs.push('Please enter a valid email address.');
-    if (errs.length > 0) {
-      setCheckoutErrors(errs);
-      return;
-    }
+    const { buyerName: trimmedName, buyerEmail: trimmedEmail, buyerPhone: cleanPhone } = contactCheck.sanitized;
 
     setCheckoutBusy(true);
     try {
@@ -509,6 +680,7 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
           bookId: checkoutBook.id,
           buyerName: trimmedName,
           buyerEmail: trimmedEmail,
+          buyerPhone: cleanPhone,
           currency: stripeCurrency,
         }),
       });
@@ -557,6 +729,7 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
     const check = validateOrderVerification({
       buyerName,
       buyerEmail,
+      buyerPhone,
       paymentMethod: checkoutMethod,
       referenceCode,
     });
@@ -576,6 +749,7 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
             bookId: checkoutBook.id,
             buyerName: check.sanitized.buyerName,
             buyerEmail: check.sanitized.buyerEmail,
+            buyerPhone: check.sanitized.buyerPhone,
             paymentMethod: checkoutMethod,
             referenceCode: check.sanitized.referenceCode,
           }),
@@ -590,15 +764,24 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
           };
           if (data.success && data.order) {
             const saved = recordBookOrder({
+              orderId: data.order.orderId,
               book: checkoutBook,
               buyerName: data.order.buyerName,
               buyerEmail: data.order.buyerEmail,
+              buyerPhone: data.order.buyerPhone || check.sanitized.buyerPhone,
               paymentMethod: data.order.paymentMethod,
               referenceCode: data.order.referenceCode,
               amountLabel: formatBookPrice(checkoutBook, currency).current,
+              downloadToken: data.downloadToken,
             });
             setOrders(getBookOrders());
             setLatestOrder({ order: saved, downloadToken: data.downloadToken });
+            await handleDownloadBookPdf(checkoutBook, 'full', {
+              buyerName: saved.buyerName,
+              buyerEmail: saved.buyerEmail,
+              orderId: saved.orderId,
+              downloadToken: data.downloadToken,
+            });
             return;
           }
         } else if (res.status === 403 || res.status === 400) {
@@ -622,12 +805,18 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
         book: checkoutBook,
         buyerName: check.sanitized.buyerName,
         buyerEmail: check.sanitized.buyerEmail,
+        buyerPhone: check.sanitized.buyerPhone,
         paymentMethod: checkoutMethod,
         referenceCode: check.sanitized.referenceCode,
         amountLabel: formatBookPrice(checkoutBook, currency).current,
       });
       setOrders(getBookOrders());
       setLatestOrder({ order: saved });
+      await handleDownloadBookPdf(checkoutBook, 'full', {
+        buyerName: saved.buyerName,
+        buyerEmail: saved.buyerEmail,
+        orderId: saved.orderId,
+      });
     } finally {
       setCheckoutBusy(false);
     }
@@ -699,6 +888,14 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
                   USD $
                 </button>
               </div>
+              <button
+                type="button"
+                onClick={() => openSupportClaimForBook(selectedBook)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#121215] hover:bg-[#1a1a1f] border border-amber-600/40 text-xs font-semibold text-amber-300 cursor-pointer"
+              >
+                <AlertCircle className="w-3.5 h-3.5" />
+                <span>Payment Help</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setIsLibraryOpen(true)}
@@ -796,7 +993,7 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
                           </span>
                         )}
                         <span className="text-xs text-slate-400">
-                          {p.isFree ? 'No account required' : 'One-time purchase • Lifetime download'}
+                          {p.isFree ? 'No account required' : 'One-time payment • Auto PDF download (1 copy per payment)'}
                         </span>
                       </div>
 
@@ -944,6 +1141,15 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
                     >
                       <Library className="w-4 h-4 text-[#FF2638]" />
                       <span>My Downloads ({orders.length})</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => openSupportClaimForBook()}
+                      className="px-4 py-3 rounded-xl bg-[#141418] hover:bg-[#1c1c22] border border-amber-600/40 text-xs font-bold text-amber-300 flex items-center gap-2 cursor-pointer"
+                    >
+                      <AlertCircle className="w-4 h-4" />
+                      <span>Payment Done, PDF Didn&apos;t Download?</span>
                     </button>
 
                     <button
@@ -1374,32 +1580,76 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
             </div>
 
             {latestOrder ? (
-              <div className="p-5 rounded-2xl bg-emerald-950/50 border border-emerald-700/70 space-y-4">
-                <div className="flex items-center gap-2 text-emerald-300 font-bold text-sm">
-                  <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
-                  <span>PDF Book Unlocked — Receipt #{latestOrder.order.orderId}</span>
-                </div>
-                <div className="text-xs text-slate-300 space-y-1 font-mono">
-                  <div>Reader: {latestOrder.order.buyerName}</div>
-                  <div>Ref: {latestOrder.order.referenceCode}</div>
-                  <div>Format: Full Printable PDF Edition</div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleDownloadBookPdf(checkoutBook, 'full', {
-                      buyerName: latestOrder.order.buyerName,
-                      buyerEmail: latestOrder.order.buyerEmail,
-                      orderId: latestOrder.order.orderId,
-                      downloadToken: latestOrder.downloadToken,
-                    })
-                  }
-                  className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>Download Full PDF Now</span>
-                </button>
-              </div>
+              (() => {
+                const isPaidReceipt =
+                  latestOrder.order.amountLabel !== 'Free PDF' &&
+                  (checkoutBook.priceInr > 0 || checkoutBook.priceUsd > 0);
+                const downloadsUsed = latestOrder.order.downloadsUsed || 0;
+                const maxDownloads = latestOrder.order.maxDownloads || 1;
+                const limitReached = isPaidReceipt && downloadsUsed >= maxDownloads;
+                return (
+                  <div className="p-5 rounded-2xl bg-emerald-950/50 border border-emerald-700/70 space-y-4">
+                    <div className="flex items-center gap-2 text-emerald-300 font-bold text-sm">
+                      <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+                      <span>PDF Book Unlocked — Receipt #{latestOrder.order.orderId}</span>
+                    </div>
+                    <div className="text-xs text-slate-300 space-y-1 font-mono">
+                      <div>Email: {latestOrder.order.buyerEmail}</div>
+                      {latestOrder.order.buyerPhone && <div>Phone: {latestOrder.order.buyerPhone}</div>}
+                      <div>Ref: {latestOrder.order.referenceCode}</div>
+                      <div>
+                        Downloads Used: {downloadsUsed} / {maxDownloads} (1 PDF per payment)
+                      </div>
+                    </div>
+
+                    {limitReached ? (
+                      <div className="space-y-2.5">
+                        <div className="p-3 rounded-xl bg-amber-950/60 border border-amber-700/60 text-xs text-amber-200 leading-relaxed">
+                          Your 1-time PDF download for this payment is complete. If your PDF download failed or got
+                          interrupted, submit your Email &amp; Phone below to send an alert to Admin Panel.
+                        </div>
+                        <button
+                          type="button"
+                          disabled
+                          className="w-full py-3 rounded-xl bg-slate-800 text-slate-400 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-not-allowed"
+                        >
+                          <Lock className="w-4 h-4" />
+                          <span>PDF Downloaded (1/1 Copy Limit Used)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openSupportClaimForBook(checkoutBook)}
+                          className="w-full py-2.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer"
+                        >
+                          <AlertCircle className="w-4 h-4" />
+                          <span>PDF Didn&apos;t Download? Report to Admin</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={downloadingId === `${checkoutBook.id}:full`}
+                        onClick={() =>
+                          handleDownloadBookPdf(checkoutBook, 'full', {
+                            buyerName: latestOrder.order.buyerName,
+                            buyerEmail: latestOrder.order.buyerEmail,
+                            orderId: latestOrder.order.orderId,
+                            downloadToken: latestOrder.downloadToken,
+                          })
+                        }
+                        className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                      >
+                        <Download className="w-4 h-4" />
+                        <span>
+                          {downloadingId === `${checkoutBook.id}:full`
+                            ? 'Downloading Your PDF Copy...'
+                            : 'Download Full PDF Now (1 Copy Only)'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                );
+              })()
             ) : !hasDirectDigitalGateway ? (
               /* Honest Pending Seller Payment Configuration State */
               <div className="space-y-4">
@@ -1462,8 +1712,89 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
                 </div>
               </div>
             ) : (
-              /* Real Gateway Checkout: Razorpay (India), Stripe (Global), UPI QR, Pay Link, Access Code */
+              /* Real Gateway Checkout: Email + Phone Required Before Payment, Auto PDF Download (1/1 Copy) */
               <form onSubmit={handleCheckoutVerifySubmit} className="space-y-4">
+                {/* Step 1: Mandatory Email & Phone BEFORE Payment */}
+                <div className="p-4 rounded-2xl bg-[#16161c] border border-[#282832] space-y-3 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-white uppercase tracking-wider text-[11px]">
+                      Step 1: Enter Email &amp; Phone to Unlock Payment
+                    </span>
+                    <span
+                      className={`font-mono text-[10px] font-bold ${
+                        contactCheck.valid ? 'text-emerald-400' : 'text-amber-400'
+                      }`}
+                    >
+                      {contactCheck.valid ? 'AUTO PAYMENT READY' : 'REQUIRED'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="checkout-buyer-email" className="block text-slate-300 font-semibold mb-1">
+                        Email Address *
+                      </label>
+                      <input
+                        id="checkout-buyer-email"
+                        ref={emailInputRef}
+                        type="email"
+                        required
+                        value={buyerEmail}
+                        onChange={(e) => {
+                          setBuyerEmail(e.target.value);
+                          setCheckoutErrors([]);
+                        }}
+                        placeholder="you@example.com"
+                        className="w-full px-3 py-2 rounded-xl bg-[#0a0a0d] border border-[#282832] focus:border-emerald-500 focus:outline-none text-white"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="checkout-buyer-phone" className="block text-slate-300 font-semibold mb-1">
+                        Phone Number *
+                      </label>
+                      <input
+                        id="checkout-buyer-phone"
+                        ref={phoneInputRef}
+                        type="tel"
+                        required
+                        value={buyerPhone}
+                        onChange={(e) => {
+                          setBuyerPhone(e.target.value);
+                          setCheckoutErrors([]);
+                        }}
+                        placeholder="10-digit mobile number"
+                        className="w-full px-3 py-2 rounded-xl bg-[#0a0a0d] border border-[#282832] focus:border-emerald-500 focus:outline-none text-white font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label htmlFor="checkout-buyer-name" className="block text-slate-400 font-semibold mb-1">
+                      Full Name (Optional)
+                    </label>
+                    <input
+                      id="checkout-buyer-name"
+                      type="text"
+                      value={buyerName}
+                      onChange={(e) => setBuyerName(e.target.value)}
+                      placeholder="Your name on receipt"
+                      className="w-full px-3 py-2 rounded-xl bg-[#0a0a0d] border border-[#282832] focus:border-[#FF2638] focus:outline-none text-white"
+                    />
+                  </div>
+
+                  {!contactCheck.valid ? (
+                    <div className="flex items-center gap-2 text-[11px] text-amber-300 bg-amber-950/40 border border-amber-700/40 rounded-xl px-3 py-2">
+                      <Lock className="w-3.5 h-3.5 shrink-0" />
+                      <span>Enter a valid Email Address &amp; 10-digit Phone Number above to unlock Auto Payment &amp; QR.</span>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2 text-[11px] text-emerald-300 bg-emerald-950/40 border border-emerald-700/40 rounded-xl px-3 py-2">
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>Details verified — click QR or Pay button below; PDF auto-downloads once (1 copy limit).</span>
+                    </div>
+                  )}
+                </div>
+
                 {/* Payment Method Switcher */}
                 <div className="flex flex-wrap gap-1.5 p-1 rounded-xl bg-[#0a0a0d] border border-[#22222a] text-[11px] font-bold">
                   {sellerConfig.upiId && (
@@ -1545,14 +1876,14 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
                 {checkoutMethod === 'RAZORPAY' && (
                   <div className="p-4 rounded-2xl bg-[#16161c] border border-[#282832] space-y-2 text-xs">
                     <div className="flex items-center justify-between">
-                      <span className="font-bold text-white">India Checkout — Razorpay</span>
+                      <span className="font-bold text-white">India Auto-Pay Checkout — Razorpay</span>
                       <span className="font-mono text-emerald-400 font-bold">
                         ₹{checkoutBook.priceInr.toLocaleString('en-IN')} INR
                       </span>
                     </div>
                     <p className="text-slate-400 leading-relaxed">
-                      Pay instantly via UPI (GPay, PhonePe, Paytm), Indian Debit/Credit Cards, Netbanking, or Wallets.
-                      Your full {checkoutBook.pages}-page PDF unlocks right after payment verification.
+                      Pay instantly via UPI (GPay, PhonePe, Paytm), Cards, or Netbanking. Your PDF starts downloading
+                      automatically immediately after payment (1 copy per payment).
                     </p>
                   </div>
                 )}
@@ -1560,7 +1891,7 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
                 {checkoutMethod === 'STRIPE' && (
                   <div className="p-4 rounded-2xl bg-[#16161c] border border-[#282832] space-y-3 text-xs">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-bold text-white">All Countries — Stripe Checkout</span>
+                      <span className="font-bold text-white">All Countries — Stripe Auto Checkout</span>
                       <div className="inline-flex rounded-lg bg-[#0c0c10] border border-[#24242c] p-0.5 font-mono text-[11px]">
                         <button
                           type="button"
@@ -1583,8 +1914,8 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
                       </div>
                     </div>
                     <p className="text-slate-400 leading-relaxed">
-                      Secure international card checkout (Visa, Mastercard, Amex, Apple Pay, Google Pay) supported across
-                      135+ countries worldwide.
+                      Secure global checkout (Visa, Mastercard, Amex, Apple Pay, Google Pay). Redirects back here and
+                      auto-downloads 1 copy of your PDF immediately.
                     </p>
                     {stripeRedirectUrl && (
                       <a
@@ -1603,31 +1934,55 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
                   <div className="p-4 rounded-2xl bg-[#16161c] border border-[#282832] flex flex-col sm:flex-row items-center gap-4">
                     {(sellerConfig.upiQrImageUrl || upiQrDataUrl) && (
                       <div className="flex flex-col items-center gap-2 shrink-0">
-                        <a
-                          href={upiPaymentUri}
-                          aria-label={`Click QR code to open UPI app and pay ₹${checkoutBook.priceInr}`}
-                          className="group relative block rounded-2xl bg-white p-2 border-2 border-[#2c2c38] hover:border-emerald-400 shadow-lg transition-all cursor-pointer"
-                        >
-                          {sellerConfig.upiQrImageUrl && upiQrViewMode === 'official' ? (
-                            <img
-                              src={sellerConfig.upiQrImageUrl}
-                              alt="Scan or Tap QR Code to Pay via UPI"
-                              className="w-40 h-40 sm:w-44 sm:h-44 rounded-lg object-contain"
-                            />
+                        <div className="relative">
+                          {contactCheck.valid ? (
+                            <a
+                              href={upiPaymentUri}
+                              onClick={() => setUpiAppLaunched(true)}
+                              aria-label={`Click QR code to open UPI app and pay ₹${checkoutBook.priceInr}`}
+                              className="group relative block rounded-2xl bg-white p-2 border-2 border-[#2c2c38] hover:border-emerald-400 shadow-lg transition-all cursor-pointer"
+                            >
+                              {sellerConfig.upiQrImageUrl && upiQrViewMode === 'official' ? (
+                                <img
+                                  src={sellerConfig.upiQrImageUrl}
+                                  alt="Scan or Tap QR Code to Pay via UPI"
+                                  className="w-40 h-40 sm:w-44 sm:h-44 rounded-lg object-contain"
+                                />
+                              ) : (
+                                upiQrDataUrl && (
+                                  <img
+                                    src={upiQrDataUrl}
+                                    alt={`Scan or Tap QR Code to Pay ₹${checkoutBook.priceInr} via UPI`}
+                                    className="w-40 h-40 sm:w-44 sm:h-44 rounded-lg object-contain"
+                                  />
+                                )
+                              )}
+                              <span className="mt-1.5 block text-center text-[10px] font-extrabold uppercase tracking-wide text-slate-900 group-hover:text-emerald-700">
+                                Tap QR to Open UPI App →
+                              </span>
+                            </a>
                           ) : (
-                            upiQrDataUrl && (
+                            <button
+                              type="button"
+                              onClick={requireValidContactBeforePayment}
+                              aria-label="Enter email and phone to unlock UPI QR code"
+                              className="relative block rounded-2xl bg-white p-2 border-2 border-[#2c2c38] shadow-lg overflow-hidden cursor-pointer"
+                            >
                               <img
-                                src={upiQrDataUrl}
-                                alt={`Scan or Tap QR Code to Pay ₹${checkoutBook.priceInr} via UPI`}
-                                className="w-40 h-40 sm:w-44 sm:h-44 rounded-lg object-contain"
+                                src={sellerConfig.upiQrImageUrl || upiQrDataUrl}
+                                alt="UPI Payment QR (Locked until Email and Phone entered)"
+                                className="w-40 h-40 sm:w-44 sm:h-44 rounded-lg object-contain blur-sm opacity-45 select-none"
                               />
-                            )
+                              <div className="absolute inset-0 bg-slate-950/65 flex flex-col items-center justify-center p-3 text-center gap-1.5">
+                                <Lock className="w-5 h-5 text-amber-400" />
+                                <span className="text-[11px] font-extrabold text-white leading-tight">
+                                  Enter Email &amp; Phone Above to Unlock QR
+                                </span>
+                              </div>
+                            </button>
                           )}
-                          <span className="mt-1.5 block text-center text-[10px] font-extrabold uppercase tracking-wide text-slate-900 group-hover:text-emerald-700">
-                            Tap QR to Open UPI App →
-                          </span>
-                        </a>
-                        {sellerConfig.upiQrImageUrl && upiQrDataUrl && (
+                        </div>
+                        {contactCheck.valid && sellerConfig.upiQrImageUrl && upiQrDataUrl && (
                           <div className="inline-flex items-center gap-1 rounded-lg bg-[#0c0c10] border border-[#24242c] p-0.5 text-[10px] font-semibold">
                             <button
                               type="button"
@@ -1656,19 +2011,31 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
                         Instant UPI Pay — <span className="text-emerald-400 font-mono">₹{checkoutBook.priceInr}</span>
                       </div>
                       <p className="text-slate-300 leading-relaxed">
-                        Click the QR code or tap the UPI button below to open your payment app (GPay, PhonePe, Paytm, BHIM) directly.
+                        Click the QR code or tap the UPI button below to launch your payment app (GPay, PhonePe, Paytm,
+                        BHIM) automatically.
                       </p>
                       <div className="flex flex-col sm:flex-row gap-2">
-                        {upiPaymentUri && (
-                          <a
-                            href={upiPaymentUri}
-                            className="flex-1 py-2.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/40 transition-colors"
-                          >
-                            <Smartphone className="w-4 h-4 shrink-0" />
-                            <span>Pay ₹{checkoutBook.priceInr} via UPI App</span>
-                          </a>
-                        )}
-                        {sellerConfig.upiQrImageUrl && (
+                        {upiPaymentUri &&
+                          (contactCheck.valid ? (
+                            <a
+                              href={upiPaymentUri}
+                              onClick={() => setUpiAppLaunched(true)}
+                              className="flex-1 py-2.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/40 transition-colors"
+                            >
+                              <Smartphone className="w-4 h-4 shrink-0" />
+                              <span>Pay ₹{checkoutBook.priceInr} via UPI App</span>
+                            </a>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={requireValidContactBeforePayment}
+                              className="flex-1 py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-amber-600/50 text-amber-200 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer"
+                            >
+                              <Lock className="w-4 h-4 shrink-0" />
+                              <span>Pay ₹{checkoutBook.priceInr} via UPI App</span>
+                            </button>
+                          ))}
+                        {contactCheck.valid && sellerConfig.upiQrImageUrl && (
                           <a
                             href={sellerConfig.upiQrImageUrl}
                             download="upi-payment-qr.png"
@@ -1680,7 +2047,9 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
                         )}
                       </div>
                       <p className="text-[11px] text-slate-400 leading-relaxed">
-                        After paying ₹{checkoutBook.priceInr}, paste your 12-digit UPI UTR / Reference ID below to unlock &amp; download the full PDF immediately.
+                        {upiAppLaunched
+                          ? 'UPI app opened! Once payment completes, paste your 12-digit UTR / Reference ID below for instant 1-copy PDF auto-download.'
+                          : `After paying ₹${checkoutBook.priceInr}, paste your 12-digit UPI UTR below — PDF downloads automatically once (1 copy limit).`}
                       </p>
                     </div>
                   </div>
@@ -1688,18 +2057,29 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
 
                 {checkoutMethod === 'PAYMENT_LINK' && activePaymentLink && (
                   <div className="p-4 rounded-2xl bg-[#16161c] border border-[#282832] space-y-3 text-xs">
-                    <div className="font-bold text-white">Step 1: Complete Payment on Checkout Page</div>
-                    <a
-                      href={activePaymentLink}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="w-full py-2.5 px-4 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-black uppercase tracking-wider flex items-center justify-center gap-2"
-                    >
-                      <span>Open Payment Gateway ({formatBookPrice(checkoutBook, currency).current})</span>
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
+                    <div className="font-bold text-white">Step 2: Complete Payment on Checkout Page</div>
+                    {contactCheck.valid ? (
+                      <a
+                        href={activePaymentLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="w-full py-2.5 px-4 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-black uppercase tracking-wider flex items-center justify-center gap-2"
+                      >
+                        <span>Open Payment Gateway ({formatBookPrice(checkoutBook, currency).current})</span>
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={requireValidContactBeforePayment}
+                        className="w-full py-2.5 px-4 rounded-xl bg-slate-800 border border-amber-600/50 text-amber-200 font-black uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        <Lock className="w-3.5 h-3.5" />
+                        <span>Enter Email &amp; Phone to Unlock Pay Link</span>
+                      </button>
+                    )}
                     <p className="text-slate-400">
-                      Step 2: Paste your Payment ID / Order ID below to generate your PDF download.
+                      After paying, paste your Payment ID / Order ID below to auto-download 1 PDF copy.
                     </p>
                   </div>
                 )}
@@ -1712,50 +2092,26 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  <div>
-                    <label className="block text-slate-300 font-semibold mb-1">Full Name</label>
-                    <input
-                      type="text"
-                      required
-                      value={buyerName}
-                      onChange={(e) => setBuyerName(e.target.value)}
-                      placeholder="Your name on receipt"
-                      className="w-full px-3 py-2 rounded-xl bg-[#0a0a0d] border border-[#282832] text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-slate-300 font-semibold mb-1">Email Address</label>
-                    <input
-                      type="email"
-                      required
-                      value={buyerEmail}
-                      onChange={(e) => setBuyerEmail(e.target.value)}
-                      placeholder="you@example.com"
-                      className="w-full px-3 py-2 rounded-xl bg-[#0a0a0d] border border-[#282832] text-white"
-                    />
-                  </div>
-                </div>
-
                 {(checkoutMethod === 'UPI_UTR' ||
                   checkoutMethod === 'PAYMENT_LINK' ||
                   checkoutMethod === 'ACCESS_CODE') && (
                   <div className="text-xs">
-                    <label className="block text-slate-300 font-semibold mb-1">
+                    <label htmlFor="checkout-reference-code" className="block text-slate-300 font-semibold mb-1">
                       {checkoutMethod === 'UPI_UTR'
-                        ? 'UPI Transaction / UTR Reference Number'
+                        ? 'UPI Transaction / UTR Reference Number *'
                         : checkoutMethod === 'PAYMENT_LINK'
-                        ? 'Payment Order / Transaction ID'
-                        : 'Seller Unlock / Access Code'}
+                        ? 'Payment Order / Transaction ID *'
+                        : 'Seller Unlock / Access Code *'}
                     </label>
                     <input
+                      id="checkout-reference-code"
                       type="text"
                       required
                       value={referenceCode}
                       onChange={(e) => setReferenceCode(e.target.value)}
                       placeholder={
                         checkoutMethod === 'UPI_UTR'
-                          ? 'e.g. 432198765432'
+                          ? 'e.g. 432198765432 (12-digit UTR)'
                           : checkoutMethod === 'PAYMENT_LINK'
                           ? 'e.g. pay_Q1w2E3r4T5'
                           : 'Enter unlock code'
@@ -1773,7 +2129,7 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
                   <ShieldCheck className="w-4 h-4" />
                   <span>
                     {checkoutBusy
-                      ? 'Connecting Payment Gateway...'
+                      ? 'Verifying & Starting Download...'
                       : checkoutMethod === 'RAZORPAY'
                       ? `Pay ₹${checkoutBook.priceInr.toLocaleString('en-IN')} with Razorpay`
                       : checkoutMethod === 'STRIPE'
@@ -1782,9 +2138,20 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
                             ? `₹${checkoutBook.priceInr.toLocaleString('en-IN')}`
                             : `$${checkoutBook.priceUsd || Math.max(1, Math.round(checkoutBook.priceInr / 80))}`
                         } via Stripe (Global)`
-                      : 'Verify & Unlock Full PDF'}
+                      : 'Verify & Auto-Download Full PDF (1 Copy)'}
                   </span>
                 </button>
+
+                <div className="pt-2 border-t border-[#22222a] text-center">
+                  <button
+                    type="button"
+                    onClick={() => openSupportClaimForBook(checkoutBook)}
+                    className="text-xs text-amber-300 hover:text-amber-200 underline inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <AlertCircle className="w-3.5 h-3.5" />
+                    <span>Payment done, but PDF didn&apos;t download? Enter Email &amp; Phone for Admin Help →</span>
+                  </button>
+                </div>
               </form>
             )}
           </div>
@@ -1819,37 +2186,66 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
                 <div className="py-12 text-center space-y-2 text-xs text-slate-400">
                   <FileText className="w-8 h-8 text-slate-600 mx-auto" />
                   <p>No unlocked books in this browser yet.</p>
-                  <p>Download any free edition or unlock a book to keep instant access here.</p>
+                  <p>Download any free edition or unlock a book to view your receipts here.</p>
                 </div>
               ) : (
                 <div className="space-y-3">
                   {orders.map((ord) => {
                     const matched = books.find((b) => b.id === ord.bookId);
+                    const isPaidOrder = ord.amountLabel !== 'Free PDF';
+                    const downloadsUsed = ord.downloadsUsed || 0;
+                    const maxDownloads = ord.maxDownloads || 1;
+                    const limitUsed = isPaidOrder && downloadsUsed >= maxDownloads;
                     return (
                       <div
                         key={ord.orderId}
-                        className="p-4 rounded-2xl bg-[#17171c] border border-[#272731] space-y-2"
+                        className="p-4 rounded-2xl bg-[#17171c] border border-[#272731] space-y-2.5"
                       >
                         <div className="text-sm font-bold text-white">{ord.bookTitle}</div>
                         <div className="text-[11px] font-mono text-slate-400">
                           Order #{ord.orderId} • {ord.amountLabel}
+                          {isPaidOrder ? ` • ${downloadsUsed}/${maxDownloads} copy downloaded` : ''}
                         </div>
-                        {matched && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleDownloadBookPdf(matched, 'full', {
-                                buyerName: ord.buyerName,
-                                buyerEmail: ord.buyerEmail,
-                                orderId: ord.orderId,
-                              })
-                            }
-                            className="w-full py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs uppercase flex items-center justify-center gap-1.5 cursor-pointer"
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                            <span>Re-download PDF</span>
-                          </button>
-                        )}
+                        {matched &&
+                          (limitUsed ? (
+                            <div className="space-y-2">
+                              <button
+                                type="button"
+                                disabled
+                                className="w-full py-2 rounded-xl bg-slate-800 text-slate-400 font-black text-xs uppercase flex items-center justify-center gap-1.5 cursor-not-allowed"
+                              >
+                                <Lock className="w-3.5 h-3.5" />
+                                <span>Downloaded (1/1 Copy Limit Used)</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setIsLibraryOpen(false);
+                                  openSupportClaimForBook(matched);
+                                }}
+                                className="w-full py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer"
+                              >
+                                <AlertCircle className="w-3.5 h-3.5" />
+                                <span>Didn&apos;t Receive File? Report to Admin</span>
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleDownloadBookPdf(matched, 'full', {
+                                  buyerName: ord.buyerName,
+                                  buyerEmail: ord.buyerEmail,
+                                  orderId: ord.orderId,
+                                  downloadToken: ord.downloadToken,
+                                })
+                              }
+                              className="w-full py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs uppercase flex items-center justify-center gap-1.5 cursor-pointer"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              <span>{isPaidOrder ? 'Download PDF (1 Remaining)' : 'Download Free PDF'}</span>
+                            </button>
+                          ))}
                       </div>
                     );
                   })}
@@ -1857,9 +2253,169 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
               )}
             </div>
 
-            <div className="pt-4 border-t border-[#22222a] text-[11px] text-slate-500">
-              Instant local PDF receipts stored privately in your browser.
+            <div className="pt-4 border-t border-[#22222a] space-y-2 text-[11px] text-slate-500">
+              <div>1 paid purchase entitles 1 instant single-file PDF download.</div>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsLibraryOpen(false);
+                  openSupportClaimForBook();
+                }}
+                className="text-amber-300 hover:text-amber-200 underline font-semibold cursor-pointer"
+              >
+                Paid, but PDF didn&apos;t download? Send Email &amp; Phone to Admin →
+              </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* =================================================== */}
+      {/* MODAL 4: FAILED DOWNLOAD SUPPORT CLAIM -> ADMIN     */}
+      {/* =================================================== */}
+      {isSupportClaimOpen && (
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#111115] border border-[#2a2a34] rounded-3xl max-w-md w-full max-h-[92vh] overflow-y-auto p-6 space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="text-[11px] font-mono text-amber-400 uppercase tracking-wider font-bold">
+                  Payment Done • PDF Didn&apos;t Download?
+                </div>
+                <h3 className="text-lg font-black text-white mt-0.5">Send Details to Admin Panel</h3>
+                <p className="text-xs text-slate-400 mt-1 leading-relaxed">
+                  Enter your Email &amp; Phone Number below. Your claim goes straight to the Admin Panel so your 1-time
+                  PDF copy can be verified and delivered.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsSupportClaimOpen(false)}
+                className="p-2 rounded-xl bg-[#1a1a20] text-slate-400 hover:text-white cursor-pointer"
+                aria-label="Close payment help modal"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {supportSuccess ? (
+              <div className="p-5 rounded-2xl bg-emerald-950/50 border border-emerald-700/70 space-y-3 text-xs">
+                <div className="flex items-center gap-2 text-emerald-300 font-bold text-sm">
+                  <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+                  <span>Request Sent — Ticket #{supportSuccess.claimId}</span>
+                </div>
+                <p className="text-slate-200 leading-relaxed">
+                  {supportSuccess.message ||
+                    'Your Email Address and Phone Number have been logged in the Admin Panel for priority PDF delivery.'}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setIsSupportClaimOpen(false)}
+                  className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black uppercase tracking-wider cursor-pointer"
+                >
+                  Done
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleSupportClaimSubmit} className="space-y-3 text-xs">
+                {supportErrors.length > 0 && (
+                  <div className="p-3 rounded-xl bg-rose-950/70 border border-rose-700 text-rose-200 space-y-1">
+                    {supportErrors.map((err, idx) => (
+                      <div key={idx}>• {err}</div>
+                    ))}
+                  </div>
+                )}
+
+                <div>
+                  <label htmlFor="support-book-select" className="block text-slate-300 font-semibold mb-1">
+                    Book Purchased *
+                  </label>
+                  <select
+                    id="support-book-select"
+                    value={supportBookId}
+                    onChange={(e) => setSupportBookId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-[#0a0a0d] border border-[#282832] text-white"
+                  >
+                    {books
+                      .filter((b) => b.published)
+                      .map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.title} ({formatBookPrice(b, currency).current})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="support-email" className="block text-slate-300 font-semibold mb-1">
+                    Email Address Used for Payment *
+                  </label>
+                  <input
+                    id="support-email"
+                    type="email"
+                    required
+                    value={supportEmail}
+                    onChange={(e) => setSupportEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    className="w-full px-3 py-2 rounded-xl bg-[#0a0a0d] border border-[#282832] text-white"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="support-phone" className="block text-slate-300 font-semibold mb-1">
+                    Phone / WhatsApp Number *
+                  </label>
+                  <div className="relative">
+                    <Phone className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      id="support-phone"
+                      type="tel"
+                      required
+                      value={supportPhone}
+                      onChange={(e) => setSupportPhone(e.target.value)}
+                      placeholder="10-digit mobile number"
+                      className="w-full pl-9 pr-3 py-2 rounded-xl bg-[#0a0a0d] border border-[#282832] text-white font-mono"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="support-ref" className="block text-slate-300 font-semibold mb-1">
+                    UPI UTR / Payment ID (Optional)
+                  </label>
+                  <input
+                    id="support-ref"
+                    type="text"
+                    value={supportRef}
+                    onChange={(e) => setSupportRef(e.target.value)}
+                    placeholder="e.g. 432198765432 or pay_..."
+                    className="w-full px-3 py-2 rounded-xl bg-[#0a0a0d] border border-[#282832] text-white font-mono"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="support-note" className="block text-slate-300 font-semibold mb-1">
+                    What happened? (Optional)
+                  </label>
+                  <textarea
+                    id="support-note"
+                    rows={2}
+                    value={supportNote}
+                    onChange={(e) => setSupportNote(e.target.value)}
+                    placeholder="e.g. Amount debited via UPI, browser closed before PDF downloaded"
+                    className="w-full px-3 py-2 rounded-xl bg-[#0a0a0d] border border-[#282832] text-white"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={supportBusy}
+                  className="w-full py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                >
+                  <AlertCircle className="w-4 h-4" />
+                  <span>{supportBusy ? 'Sending to Admin Panel...' : 'Send Email & Phone to Admin Panel'}</span>
+                </button>
+              </form>
+            )}
           </div>
         </div>
       )}

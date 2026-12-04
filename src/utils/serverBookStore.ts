@@ -9,7 +9,9 @@ import crypto from 'crypto';
 import {
   BUILTIN_BOOKS_CATALOG,
   BookDefinition,
+  BookOrderRecord,
   DEFAULT_SELLER_CONFIG,
+  DownloadSupportClaim,
   SellerPaymentConfig,
   sanitizeBookSlug,
 } from '../data/booksCatalogData';
@@ -21,6 +23,9 @@ const BOOKS_JSON_PATH = path.resolve(DATA_ROOT, 'books-store.json');
 const SELLER_JSON_PATH = path.resolve(DATA_ROOT, 'seller-config.json');
 const SITEMAP_JSON_PATH = path.resolve(DATA_ROOT, 'custom-sitemap.json');
 const ADMIN_JSON_PATH = path.resolve(DATA_ROOT, 'admin-auth.json');
+const CONSUMED_TOKENS_JSON_PATH = path.resolve(DATA_ROOT, 'consumed-tokens.json');
+const ORDERS_JSON_PATH = path.resolve(DATA_ROOT, 'book-orders.json');
+const CLAIMS_JSON_PATH = path.resolve(DATA_ROOT, 'download-claims.json');
 
 let runtimeSigningSecret: string | null = null;
 function getSigningSecret(): string {
@@ -307,10 +312,13 @@ export function verifyServerBookAccessCode(candidate: string): boolean {
 }
 
 export function issueBookDownloadToken(bookId: string, orderId: string): string {
+  const jti = crypto.randomBytes(12).toString('hex');
   const payload = Buffer.from(
     JSON.stringify({
       bookId,
       orderId,
+      jti,
+      maxDownloads: 1,
       exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
     })
   ).toString('base64url');
@@ -319,21 +327,123 @@ export function issueBookDownloadToken(bookId: string, orderId: string): string 
 }
 
 export function verifyBookDownloadToken(token: string, expectedBookId: string): boolean {
+  return decodeServerDownloadToken(token, expectedBookId).valid;
+}
+
+function decodeServerDownloadToken(
+  token: string,
+  expectedBookId: string
+): { valid: boolean; jti?: string; orderId?: string } {
   const [payload, sig] = String(token || '').split('.');
-  if (!payload || !sig) return false;
+  if (!payload || !sig) return { valid: false };
   const expected = crypto.createHmac('sha256', getSigningSecret()).update(payload).digest('base64url');
   const a = Buffer.from(sig);
   const b = Buffer.from(expected);
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false;
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return { valid: false };
   try {
     const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf-8')) as {
       bookId?: string;
+      orderId?: string;
+      jti?: string;
       exp?: number;
     };
-    return parsed.bookId === expectedBookId && typeof parsed.exp === 'number' && parsed.exp > Date.now();
+    const ok = parsed.bookId === expectedBookId && typeof parsed.exp === 'number' && parsed.exp > Date.now();
+    return ok ? { valid: true, jti: parsed.jti || parsed.orderId || expectedBookId, orderId: parsed.orderId } : { valid: false };
   } catch {
-    return false;
+    return { valid: false };
   }
+}
+
+export function consumeServerBookDownloadToken(
+  token: string,
+  expectedBookId: string
+): { allowed: boolean; reason?: 'INVALID' | 'LIMIT_REACHED'; orderId?: string } {
+  const decoded = decodeServerDownloadToken(token, expectedBookId);
+  if (!decoded.valid || !decoded.jti) {
+    return { allowed: false, reason: 'INVALID' };
+  }
+  const usedMap = readJsonSafe<Record<string, { orderId?: string; bookId: string; consumedAt: string }>>(
+    CONSUMED_TOKENS_JSON_PATH,
+    {}
+  );
+  if (usedMap[decoded.jti]) {
+    return { allowed: false, reason: 'LIMIT_REACHED', orderId: decoded.orderId };
+  }
+  usedMap[decoded.jti] = {
+    orderId: decoded.orderId,
+    bookId: expectedBookId,
+    consumedAt: new Date().toISOString(),
+  };
+  writeJsonSafe(CONSUMED_TOKENS_JSON_PATH, usedMap);
+  if (decoded.orderId) {
+    incrementServerOrderDownloadCount(decoded.orderId);
+  }
+  return { allowed: true, orderId: decoded.orderId };
+}
+
+// ==========================================
+// SERVER ORDERS & FAILED-DOWNLOAD CLAIMS (ADMIN)
+// ==========================================
+export function readServerBookOrders(): BookOrderRecord[] {
+  return readJsonSafe<BookOrderRecord[]>(ORDERS_JSON_PATH, []);
+}
+
+export function recordServerBookOrder(order: BookOrderRecord): BookOrderRecord[] {
+  const orders = readServerBookOrders();
+  const normalized: BookOrderRecord = {
+    ...order,
+    downloadsUsed: order.downloadsUsed ?? 0,
+    maxDownloads: order.maxDownloads ?? 1,
+  };
+  const next = [normalized, ...orders.filter((o) => o.orderId !== normalized.orderId)].slice(0, 200);
+  writeJsonSafe(ORDERS_JSON_PATH, next);
+  return next;
+}
+
+export function incrementServerOrderDownloadCount(orderId: string): void {
+  const orders = readServerBookOrders();
+  let changed = false;
+  const next = orders.map((o) => {
+    if (o.orderId === orderId) {
+      changed = true;
+      return { ...o, downloadsUsed: (o.downloadsUsed || 0) + 1, maxDownloads: o.maxDownloads || 1 };
+    }
+    return o;
+  });
+  if (changed) writeJsonSafe(ORDERS_JSON_PATH, next);
+}
+
+export function readServerSupportClaims(): DownloadSupportClaim[] {
+  return readJsonSafe<DownloadSupportClaim[]>(CLAIMS_JSON_PATH, []);
+}
+
+export function addServerSupportClaim(claim: DownloadSupportClaim): DownloadSupportClaim[] {
+  const claims = readServerSupportClaims();
+  const next = [claim, ...claims.filter((c) => c.claimId !== claim.claimId)].slice(0, 200);
+  writeJsonSafe(CLAIMS_JSON_PATH, next);
+  return next;
+}
+
+export function resolveServerSupportClaim(
+  claimId: string,
+  recoveryDownloadUrl?: string
+): DownloadSupportClaim | null {
+  const claims = readServerSupportClaims();
+  let target: DownloadSupportClaim | null = null;
+  const next = claims.map((c) => {
+    if (c.claimId === claimId) {
+      target = {
+        ...c,
+        status: 'resolved',
+        recoveryDownloadUrl: recoveryDownloadUrl || c.recoveryDownloadUrl,
+        resolvedAt: new Date().toISOString(),
+      };
+      return target;
+    }
+    return c;
+  });
+  if (target) writeJsonSafe(CLAIMS_JSON_PATH, next);
+  return target;
 }
 
 // ==========================================

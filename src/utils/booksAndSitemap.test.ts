@@ -8,8 +8,10 @@ import {
   formatBookPrice,
   getBookBySlugFromList,
   sanitizeBookSlug,
+  validateBuyerContact,
   validateNewBookInput,
   validateOrderVerification,
+  validateSupportClaimInput,
 } from '../data/booksCatalogData';
 import { generateXmlSitemap, getSitemapEntries } from '../services/sitemapGenerator';
 import { resolveAppRoute } from './routing';
@@ -42,23 +44,50 @@ test('booksCatalogData formats prices, builds UPI URIs, and filters cleanly', ()
   assert.ok(uri.includes('am=49.00'));
 });
 
-test('validateOrderVerification and validateNewBookInput enforce required fields', () => {
+test('validateOrderVerification, validateBuyerContact, validateSupportClaimInput, and validateNewBookInput enforce required fields', () => {
   const badOrder = validateOrderVerification({
     buyerName: 'A',
     buyerEmail: 'bad-email',
+    buyerPhone: '123',
     paymentMethod: 'UPI_UTR',
     referenceCode: '123',
   });
   assert.equal(badOrder.valid, false);
   assert.ok(badOrder.errors.length >= 3);
 
-  const okOrder = validateOrderVerification({
+  const missingPhoneOrder = validateOrderVerification({
     buyerName: 'Rahul Sharma',
     buyerEmail: 'rahul@example.com',
+    buyerPhone: '',
+    paymentMethod: 'UPI_UTR',
+    referenceCode: '432198765432',
+  });
+  assert.equal(missingPhoneOrder.valid, false);
+
+  const okOrder = validateOrderVerification({
+    buyerName: '',
+    buyerEmail: 'rahul@example.com',
+    buyerPhone: '+91 9876543210',
     paymentMethod: 'UPI_UTR',
     referenceCode: '432198765432',
   });
   assert.equal(okOrder.valid, true);
+  assert.equal(okOrder.sanitized.buyerPhone, '919876543210');
+
+  const contactFail = validateBuyerContact({ buyerEmail: 'ok@example.com', buyerPhone: '987' });
+  assert.equal(contactFail.valid, false);
+  const contactOk = validateBuyerContact({ buyerEmail: 'ok@example.com', buyerPhone: '9876543210' });
+  assert.equal(contactOk.valid, true);
+
+  const claimFail = validateSupportClaimInput({ buyerEmail: 'invalid', buyerPhone: '12345' });
+  assert.equal(claimFail.valid, false);
+  const claimOk = validateSupportClaimInput({
+    buyerEmail: 'user@example.com',
+    buyerPhone: '9876543210',
+    bookId: 'book-back-of-napkin',
+    referenceCode: '432198765432',
+  });
+  assert.equal(claimOk.valid, true);
 
   const validBook = validateNewBookInput({
     title: 'AI Automation Handbook',

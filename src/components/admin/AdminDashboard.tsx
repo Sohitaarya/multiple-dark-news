@@ -158,6 +158,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateHome }
     try {
       const res = await adminAuthService.login(passkeyInput, rememberMe);
       if (res.success) {
+        try {
+          const authStatusRes = await fetch('/api/admin/auth/status');
+          const authStatus = (authStatusRes.ok ? await authStatusRes.json() : {}) as { isClaimed?: boolean };
+          const endpoint = authStatus.isClaimed === false ? '/api/admin/auth/claim' : '/api/admin/auth/login';
+          const srvRes = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ passkey: passkeyInput }),
+          });
+          if (srvRes.ok) {
+            const srvData = (await srvRes.json().catch(() => ({}))) as { success?: boolean; token?: string };
+            if (srvData.success && srvData.token) {
+              setServerToken(srvData.token);
+            }
+          }
+        } catch {
+          // Local dashboard remains functional even without backend sync
+        }
         setIsAuthenticated(true);
         setPasskeyInput('');
         setAuthLogs(adminAuthService.getAuthLogs());
@@ -173,6 +191,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateHome }
 
   const handleLogout = () => {
     adminAuthService.logout();
+    setServerToken(null);
     setIsAuthenticated(false);
     setAuthLogs(adminAuthService.getAuthLogs());
   };

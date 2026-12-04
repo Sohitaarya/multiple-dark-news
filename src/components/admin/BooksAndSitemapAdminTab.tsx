@@ -1,12 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertCircle,
   BookOpen,
   CheckCircle2,
+  Copy,
   Download,
   ExternalLink,
   FileUp,
   Globe,
   KeyRound,
+  Mail,
+  Phone,
   Plus,
   RefreshCw,
   Save,
@@ -17,7 +21,9 @@ import {
 import {
   BOOK_CATEGORIES,
   BookDefinition,
+  BookOrderRecord,
   COVER_PRESETS,
+  DownloadSupportClaim,
   SellerPaymentConfig,
   formatBookPrice,
   sanitizeBookSlug,
@@ -26,9 +32,12 @@ import {
 import {
   deleteCustomBook,
   fetchServerBooksCatalog,
+  getBookOrders,
   getBooksCatalog,
+  getLocalSupportClaims,
   getSellerPaymentConfig,
   saveCustomBook,
+  saveLocalSupportClaim,
   saveSellerPaymentConfig,
   saveUploadedPdfBlob,
 } from '../../services/booksStoreService';
@@ -78,6 +87,54 @@ export const BooksManagerTab: React.FC<BooksManagerTabProps> = ({
   const [uploadedPdfName, setUploadedPdfName] = useState('');
   const [savingBook, setSavingBook] = useState(false);
 
+  // Buyer orders & failed-download support claims
+  const [adminOrders, setAdminOrders] = useState<BookOrderRecord[]>(() => getBookOrders());
+  const [supportClaims, setSupportClaims] = useState<DownloadSupportClaim[]>(() => getLocalSupportClaims());
+  const [loadingRecords, setLoadingRecords] = useState(false);
+  const [resolvingClaimId, setResolvingClaimId] = useState<string | null>(null);
+  const [copiedClaimId, setCopiedClaimId] = useState<string | null>(null);
+
+  const loadAdminRecords = async () => {
+    const localOrders = getBookOrders();
+    const localClaims = getLocalSupportClaims();
+    if (!serverToken) {
+      setAdminOrders(localOrders);
+      setSupportClaims(localClaims);
+      return;
+    }
+    setLoadingRecords(true);
+    try {
+      const res = await fetch('/api/books/admin/records', {
+        headers: { Authorization: `Bearer ${serverToken}` },
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          success?: boolean;
+          orders?: BookOrderRecord[];
+          claims?: DownloadSupportClaim[];
+        };
+        if (data.success) {
+          const orderMap = new Map<string, BookOrderRecord>();
+          for (const o of data.orders || []) orderMap.set(o.orderId, o);
+          for (const o of localOrders) if (!orderMap.has(o.orderId)) orderMap.set(o.orderId, o);
+          setAdminOrders(Array.from(orderMap.values()));
+
+          const claimMap = new Map<string, DownloadSupportClaim>();
+          for (const c of data.claims || []) claimMap.set(c.claimId, c);
+          for (const c of localClaims) if (!claimMap.has(c.claimId)) claimMap.set(c.claimId, c);
+          setSupportClaims(Array.from(claimMap.values()));
+          return;
+        }
+      }
+    } catch {
+      // Fallback to local records
+    } finally {
+      setLoadingRecords(false);
+    }
+    setAdminOrders(localOrders);
+    setSupportClaims(localClaims);
+  };
+
   useEffect(() => {
     fetchServerBooksCatalog().then((srv) => {
       if (srv) setBooks(srv);
@@ -89,6 +146,58 @@ export const BooksManagerTab: React.FC<BooksManagerTabProps> = ({
       })
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    void loadAdminRecords();
+  }, [serverToken]);
+
+  const handleResolveClaim = async (claim: DownloadSupportClaim, generateRecoveryLink: boolean) => {
+    if (!serverToken && generateRecoveryLink) {
+      onRequireServerToken();
+      return;
+    }
+    setResolvingClaimId(claim.claimId);
+    try {
+      if (serverToken) {
+        const res = await fetch(`/api/books/admin/claims/${encodeURIComponent(claim.claimId)}/resolve`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${serverToken}`,
+          },
+          body: JSON.stringify({ generateRecoveryLink }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as {
+            success?: boolean;
+            claim?: DownloadSupportClaim;
+            recoveryDownloadUrl?: string;
+          };
+          if (data.success && data.claim) {
+            saveLocalSupportClaim(data.claim);
+            setSupportClaims((prev) => prev.map((c) => (c.claimId === claim.claimId ? data.claim! : c)));
+            setNotice(
+              data.recoveryDownloadUrl
+                ? `1-Time Recovery PDF Link created for ${claim.buyerEmail} (${claim.buyerPhone}).`
+                : `Claim #${claim.claimId} marked as resolved.`
+            );
+            return;
+          }
+        }
+      }
+
+      const updated: DownloadSupportClaim = {
+        ...claim,
+        status: 'resolved',
+        resolvedAt: new Date().toISOString(),
+      };
+      saveLocalSupportClaim(updated);
+      setSupportClaims((prev) => prev.map((c) => (c.claimId === claim.claimId ? updated : c)));
+      setNotice(`Claim #${claim.claimId} marked as resolved.`);
+    } finally {
+      setResolvingClaimId(null);
+    }
+  };
 
   const resetForm = () => {
     setEditingId(null);
@@ -687,6 +796,174 @@ export const BooksManagerTab: React.FC<BooksManagerTabProps> = ({
             <span>Export Books Catalog Backup (JSON)</span>
           </button>
         </form>
+      </div>
+
+      {/* Failed-Download Payment Help Claims (Email + Phone from Buyers) */}
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-amber-400" />
+            <h3 className="text-sm font-bold text-white">
+              Failed-Download Payment Claims ({supportClaims.length})
+            </h3>
+            {supportClaims.some((c) => c.status === 'pending') && (
+              <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/40 text-[10px] font-bold text-amber-300 uppercase">
+                {supportClaims.filter((c) => c.status === 'pending').length} Pending
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => loadAdminRecords()}
+            disabled={loadingRecords}
+            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loadingRecords ? 'animate-spin' : ''}`} />
+            <span>Refresh Claims &amp; Orders</span>
+          </button>
+        </div>
+
+        {supportClaims.length === 0 ? (
+          <div className="p-6 text-center text-xs text-slate-400">
+            No failed-download support claims submitted yet. When a buyer submits Email &amp; Phone after payment trouble, it appears here.
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-800/70">
+            {supportClaims.map((claim) => {
+              const fullRecoveryUrl =
+                claim.recoveryDownloadUrl && typeof window !== 'undefined'
+                  ? `${window.location.origin}${claim.recoveryDownloadUrl}`
+                  : claim.recoveryDownloadUrl;
+              return (
+                <div key={claim.claimId} className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 text-xs">
+                  <div className="space-y-1.5 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono font-bold text-white">#{claim.claimId}</span>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                          claim.status === 'pending'
+                            ? 'bg-amber-950/80 text-amber-300 border border-amber-700/60'
+                            : 'bg-emerald-950/80 text-emerald-300 border border-emerald-700/60'
+                        }`}
+                      >
+                        {claim.status}
+                      </span>
+                      <span className="text-slate-400 font-semibold truncate">{claim.bookTitle}</span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-4 text-slate-200 font-mono">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Mail className="w-3.5 h-3.5 text-cyan-400" />
+                        <span>{claim.buyerEmail}</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <Phone className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>{claim.buyerPhone}</span>
+                      </span>
+                      {claim.referenceCode && (
+                        <span className="text-amber-300">Ref: {claim.referenceCode}</span>
+                      )}
+                    </div>
+
+                    {claim.note && <div className="text-slate-400">{claim.note}</div>}
+
+                    {fullRecoveryUrl && (
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <input
+                          type="text"
+                          readOnly
+                          value={fullRecoveryUrl}
+                          aria-label={`Recovery link for ${claim.claimId}`}
+                          className="flex-1 min-w-[220px] px-2.5 py-1 rounded bg-slate-950 border border-slate-800 text-[11px] font-mono text-emerald-300"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(fullRecoveryUrl);
+                            setCopiedClaimId(claim.claimId);
+                            setTimeout(() => setCopiedClaimId(null), 2000);
+                          }}
+                          className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-white font-semibold flex items-center gap-1 cursor-pointer"
+                        >
+                          <Copy className="w-3 h-3" />
+                          <span>{copiedClaimId === claim.claimId ? 'Copied!' : 'Copy 1-Time Link'}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={resolvingClaimId === claim.claimId}
+                      onClick={() => handleResolveClaim(claim, true)}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer disabled:opacity-60"
+                    >
+                      Generate 1-Time PDF Link
+                    </button>
+                    {claim.status !== 'resolved' && (
+                      <button
+                        type="button"
+                        disabled={resolvingClaimId === claim.claimId}
+                        onClick={() => handleResolveClaim(claim, false)}
+                        className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold cursor-pointer disabled:opacity-60"
+                      >
+                        Mark Resolved
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Buyer Orders & 1-Copy Download Ledger */}
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+          <h3 className="text-sm font-bold text-white">
+            Buyer Orders &amp; 1-Copy Download Ledger ({adminOrders.length})
+          </h3>
+        </div>
+        {adminOrders.length === 0 ? (
+          <div className="p-6 text-center text-xs text-slate-400">
+            No completed PDF orders recorded yet.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs text-slate-300">
+              <thead className="bg-slate-950 text-slate-400 uppercase tracking-wider border-b border-slate-800">
+                <tr>
+                  <th className="py-3 px-4">Order ID</th>
+                  <th className="py-3 px-4">Book</th>
+                  <th className="py-3 px-4">Email &amp; Phone</th>
+                  <th className="py-3 px-4">Ref / Amount</th>
+                  <th className="py-3 px-4">Downloads</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {adminOrders.map((ord) => (
+                  <tr key={ord.orderId} className="hover:bg-slate-800/30">
+                    <td className="py-3 px-4 font-mono text-white font-bold">{ord.orderId}</td>
+                    <td className="py-3 px-4 max-w-[220px] truncate">{ord.bookTitle}</td>
+                    <td className="py-3 px-4 font-mono">
+                      <div>{ord.buyerEmail || '—'}</div>
+                      {ord.buyerPhone && <div className="text-emerald-300">{ord.buyerPhone}</div>}
+                    </td>
+                    <td className="py-3 px-4 font-mono">
+                      <div>{ord.referenceCode}</div>
+                      <div className="text-slate-400">{ord.amountLabel}</div>
+                    </td>
+                    <td className="py-3 px-4 font-mono tabular-nums">
+                      {(ord.downloadsUsed || 0)}/{ord.maxDownloads || 1}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       {/* Published Books Table */}

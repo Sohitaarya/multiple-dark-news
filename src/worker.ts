@@ -16,19 +16,24 @@ import { generateXmlSitemap } from './services/sitemapGenerator';
 import { buildVideoInquiryMailto, validateVideoEditingInquiry } from './data/videoEditingData';
 import {
   BUILTIN_BOOKS_CATALOG,
+  BookOrderRecord,
   DEFAULT_SELLER_CONFIG,
+  DownloadSupportClaim,
   formatBookPrice,
   getBookBySlugFromList,
   sanitizeBookSlug,
   validateOrderVerification,
+  validateSupportClaimInput,
 } from './data/booksCatalogData';
 import {
   PaymentGatewayRuntimeConfig,
+  computeHmacSha256Hex,
+  constantTimeEqualStr,
   createRazorpayOrderServer,
   createStripeCheckoutSessionServer,
   getPublicGatewayStatus,
   issueEdgeBookToken,
-  verifyEdgeBookToken,
+  verifyAndDecodeEdgeBookToken,
   verifyRazorpayPaymentServer,
   verifyStripeCheckoutSessionServer,
 } from './utils/paymentGateways';
@@ -59,11 +64,108 @@ interface WorkerEnv {
   PINTEREST_CLIENT_ID?: string;
   PINTEREST_CLIENT_SECRET?: string;
   SESSION_SECRET?: string;
+  ADMIN_PASSKEY?: string;
   APP_URL?: string;
   STRIPE_PUBLISHABLE_KEY?: string;
   STRIPE_SECRET_KEY?: string;
   RAZORPAY_KEY_ID?: string;
   RAZORPAY_KEY_SECRET?: string;
+}
+
+function getEdgeCache(): any | null {
+  try {
+    return (globalThis as any).caches?.default || null;
+  } catch {
+    return null;
+  }
+}
+
+async function readEdgeStateList<T>(keyPath: string): Promise<T[]> {
+  const cache = getEdgeCache();
+  if (!cache) return [];
+  try {
+    const res = await cache.match(new Request(`https://mdn-state.internal/${keyPath}`));
+    if (!res) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? (data as T[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function writeEdgeStateList<T>(keyPath: string, items: T[]): Promise<void> {
+  const cache = getEdgeCache();
+  if (!cache) return;
+  try {
+    await cache.put(
+      new Request(`https://mdn-state.internal/${keyPath}`),
+      new Response(JSON.stringify(items.slice(0, 200)), {
+        headers: {
+          'Content-Type': 'application/json',
+          'Cache-Control': 'public, max-age=2592000',
+        },
+      })
+    );
+  } catch {
+    // ignore cache write issues
+  }
+}
+
+async function isEdgeTokenConsumed(jti: string): Promise<boolean> {
+  const cache = getEdgeCache();
+  if (!cache || !jti) return false;
+  try {
+    const res = await cache.match(new Request(`https://mdn-state.internal/used-token/${encodeURIComponent(jti)}`));
+    return Boolean(res);
+  } catch {
+    return false;
+  }
+}
+
+async function markEdgeTokenConsumed(jti: string, orderId?: string): Promise<void> {
+  const cache = getEdgeCache();
+  if (!cache || !jti) return;
+  try {
+    await cache.put(
+      new Request(`https://mdn-state.internal/used-token/${encodeURIComponent(jti)}`),
+      new Response(JSON.stringify({ consumedAt: new Date().toISOString(), orderId }), {
+        headers: {
+          'Content-Type': 'application/json',
+          'Cache-Control': 'public, max-age=2592000',
+        },
+      })
+    );
+  } catch {
+    // ignore
+  }
+  if (orderId) {
+    const orders = await readEdgeStateList<BookOrderRecord>('admin-orders-v1');
+    const updated = orders.map((o) =>
+      o.orderId === orderId ? { ...o, downloadsUsed: (o.downloadsUsed || 0) + 1, maxDownloads: o.maxDownloads || 1 } : o
+    );
+    await writeEdgeStateList('admin-orders-v1', updated);
+  }
+}
+
+async function issueEdgeAdminToken(secret: string): Promise<string> {
+  const payload = btoa(JSON.stringify({ role: 'admin', exp: Date.now() + 24 * 60 * 60 * 1000 }));
+  const sig = await computeHmacSha256Hex(secret, payload);
+  return `${payload}.${sig}`;
+}
+
+async function verifyEdgeAdminHeader(authHeader: string | null, secret: string): Promise<boolean> {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return false;
+  const token = authHeader.slice(7).trim();
+  const [payload, sig] = token.split('.');
+  if (!payload || !sig || !/^[a-f0-9]{64}$/.test(sig)) return false;
+  const expected = await computeHmacSha256Hex(secret, payload);
+  if (!constantTimeEqualStr(expected, sig)) return false;
+  try {
+    const parsed = JSON.parse(atob(payload)) as { role?: string; exp?: number };
+    return parsed.role === 'admin' && typeof parsed.exp === 'number' && parsed.exp > Date.now();
+  } catch {
+    return false;
+  }
 }
 
 function toPaymentConfig(env: WorkerEnv): PaymentGatewayRuntimeConfig {
@@ -326,11 +428,28 @@ export default {
     if (pathname === '/api/books/payment-gateways' && request.method === 'GET') {
       return jsonResponse({ success: true, gateways: getPublicGatewayStatus(toPaymentConfig(env)) }, 200, request);
     }
+    if (pathname === '/api/admin/auth/status' && request.method === 'GET') {
+      return jsonResponse({ success: true, hasEnvPasskey: Boolean(env.ADMIN_PASSKEY), isClaimed: true }, 200, request);
+    }
+    if (pathname === '/api/admin/auth/login' && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as { passkey?: string };
+      const candidate = String(body.passkey || '').trim();
+      const expectedKey = (env.ADMIN_PASSKEY || 'mdn@admin2025').trim();
+      const candHash = await computeHmacSha256Hex('mdn-auth-compare', candidate);
+      const expHash = await computeHmacSha256Hex('mdn-auth-compare', expectedKey);
+      if (!candidate || !constantTimeEqualStr(candHash, expHash)) {
+        return jsonResponse({ success: false, error: 'Invalid admin passkey.' }, 401, request);
+      }
+      const signingSecret = env.SESSION_SECRET || 'mdn-books-edge-signing-key';
+      const token = await issueEdgeAdminToken(signingSecret);
+      return jsonResponse({ success: true, token }, 200, request);
+    }
     if (pathname === '/api/payments/razorpay/create-order' && request.method === 'POST') {
       const body = (await request.json().catch(() => ({}))) as {
         bookId?: string;
         buyerName?: string;
         buyerEmail?: string;
+        buyerPhone?: string;
       };
       const book = BUILTIN_BOOKS_CATALOG.find(
         (b) => b.id === body.bookId || sanitizeBookSlug(b.slug) === sanitizeBookSlug(String(body.bookId || ''))
@@ -346,6 +465,7 @@ export default {
         bookId?: string;
         buyerName?: string;
         buyerEmail?: string;
+        buyerPhone?: string;
         razorpay_order_id?: string;
         razorpay_payment_id?: string;
         razorpay_signature?: string;
@@ -363,6 +483,11 @@ export default {
         body,
         (bId, oId) => issueEdgeBookToken(bId, oId, signingSecret)
       );
+      if (r.status === 200 && r.body?.order) {
+        const orders = await readEdgeStateList<BookOrderRecord>('admin-orders-v1');
+        const ord = r.body.order as BookOrderRecord;
+        await writeEdgeStateList('admin-orders-v1', [ord, ...orders.filter((o) => o.orderId !== ord.orderId)]);
+      }
       return jsonResponse(r.body, r.status, request);
     }
     if (pathname === '/api/payments/stripe/create-session' && request.method === 'POST') {
@@ -370,6 +495,7 @@ export default {
         bookId?: string;
         buyerName?: string;
         buyerEmail?: string;
+        buyerPhone?: string;
         currency?: string;
       };
       const book = BUILTIN_BOOKS_CATALOG.find(
@@ -390,6 +516,11 @@ export default {
         String(body.sessionId || ''),
         (bId, oId) => issueEdgeBookToken(bId, oId, signingSecret)
       );
+      if (r.status === 200 && r.body?.order) {
+        const orders = await readEdgeStateList<BookOrderRecord>('admin-orders-v1');
+        const ord = r.body.order as BookOrderRecord;
+        await writeEdgeStateList('admin-orders-v1', [ord, ...orders.filter((o) => o.orderId !== ord.orderId)]);
+      }
       return jsonResponse(r.body, r.status, request);
     }
     if (pathname === '/api/books/checkout' && request.method === 'POST') {
@@ -397,6 +528,7 @@ export default {
         bookId?: string;
         buyerName?: string;
         buyerEmail?: string;
+        buyerPhone?: string;
         paymentMethod?: any;
         referenceCode?: string;
       };
@@ -411,6 +543,7 @@ export default {
       const validation = validateOrderVerification({
         buyerName: body.buyerName,
         buyerEmail: body.buyerEmail,
+        buyerPhone: body.buyerPhone,
         paymentMethod: effectiveMethod,
         referenceCode: body.referenceCode,
       });
@@ -420,26 +553,102 @@ export default {
       const orderId = `MDN-BK-${Date.now().toString(36).toUpperCase()}`;
       const secretText = env.SESSION_SECRET || 'mdn-books-edge-signing-key';
       const downloadToken = await issueEdgeBookToken(book.id, orderId, secretText);
+      const orderRecord: BookOrderRecord = {
+        orderId,
+        bookId: book.id,
+        bookSlug: book.slug,
+        bookTitle: book.title,
+        buyerName: validation.sanitized.buyerName,
+        buyerEmail: validation.sanitized.buyerEmail,
+        buyerPhone: validation.sanitized.buyerPhone,
+        paymentMethod: effectiveMethod,
+        referenceCode: isFree ? 'FREE-EDITION' : validation.sanitized.referenceCode,
+        amountLabel: formatBookPrice(book, 'INR').current,
+        downloadsUsed: 0,
+        maxDownloads: 1,
+        createdAt: new Date().toISOString(),
+      };
+      if (!isFree) {
+        const orders = await readEdgeStateList<BookOrderRecord>('admin-orders-v1');
+        await writeEdgeStateList('admin-orders-v1', [orderRecord, ...orders]);
+      }
+      return jsonResponse({ success: true, order: orderRecord, downloadToken }, 200, request);
+    }
+    if (pathname === '/api/books/support-claim' && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      const validation = validateSupportClaimInput(body);
+      if (!validation.valid) {
+        return jsonResponse({ success: false, errors: validation.errors }, 400, request);
+      }
+      const matchedBook =
+        BUILTIN_BOOKS_CATALOG.find(
+          (b) => b.id === validation.sanitized.bookId || sanitizeBookSlug(b.slug) === sanitizeBookSlug(validation.sanitized.bookId)
+        ) || BUILTIN_BOOKS_CATALOG[0];
+
+      const claim: DownloadSupportClaim = {
+        claimId: `MDN-CLM-${Date.now().toString(36).toUpperCase()}`,
+        bookId: matchedBook ? matchedBook.id : validation.sanitized.bookId || 'unknown',
+        bookSlug: matchedBook ? matchedBook.slug : 'unknown',
+        bookTitle: matchedBook ? matchedBook.title : 'PDF Book Order',
+        buyerEmail: validation.sanitized.buyerEmail,
+        buyerPhone: validation.sanitized.buyerPhone,
+        paymentMethod: String(body?.paymentMethod || 'UPI_UTR').slice(0, 30),
+        referenceCode: validation.sanitized.referenceCode,
+        note: validation.sanitized.note || 'Payment completed but PDF download did not complete.',
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+      };
+      const claims = await readEdgeStateList<DownloadSupportClaim>('admin-claims-v1');
+      await writeEdgeStateList('admin-claims-v1', [claim, ...claims]);
       return jsonResponse(
         {
           success: true,
-          order: {
-            orderId,
-            bookId: book.id,
-            bookSlug: book.slug,
-            bookTitle: book.title,
-            buyerName: validation.sanitized.buyerName,
-            buyerEmail: validation.sanitized.buyerEmail,
-            paymentMethod: effectiveMethod,
-            referenceCode: isFree ? 'FREE-EDITION' : validation.sanitized.referenceCode,
-            amountLabel: formatBookPrice(book, 'INR').current,
-            createdAt: new Date().toISOString(),
-          },
-          downloadToken,
+          claim,
+          message: 'Your Email & Phone details have been sent to Admin Panel for verification.',
         },
         200,
         request
       );
+    }
+    if (pathname === '/api/books/admin/records' && request.method === 'GET') {
+      const secretText = env.SESSION_SECRET || 'mdn-books-edge-signing-key';
+      if (!(await verifyEdgeAdminHeader(request.headers.get('authorization'), secretText))) {
+        return jsonResponse({ success: false, error: 'Admin authorization required.' }, 401, request);
+      }
+      const [orders, claims] = await Promise.all([
+        readEdgeStateList<BookOrderRecord>('admin-orders-v1'),
+        readEdgeStateList<DownloadSupportClaim>('admin-claims-v1'),
+      ]);
+      return jsonResponse({ success: true, orders, claims }, 200, request);
+    }
+    if (pathname.startsWith('/api/books/admin/claims/') && pathname.endsWith('/resolve') && request.method === 'POST') {
+      const secretText = env.SESSION_SECRET || 'mdn-books-edge-signing-key';
+      if (!(await verifyEdgeAdminHeader(request.headers.get('authorization'), secretText))) {
+        return jsonResponse({ success: false, error: 'Admin authorization required.' }, 401, request);
+      }
+      const claimId = pathname.replace('/api/books/admin/claims/', '').replace('/resolve', '');
+      const body = (await request.json().catch(() => ({}))) as { generateRecoveryLink?: boolean };
+      const claims = await readEdgeStateList<DownloadSupportClaim>('admin-claims-v1');
+      const existing = claims.find((c) => c.claimId === claimId);
+      if (!existing) {
+        return jsonResponse({ success: false, error: 'Claim not found.' }, 404, request);
+      }
+      let recoveryUrl: string | undefined;
+      if (body.generateRecoveryLink) {
+        const recToken = await issueEdgeBookToken(existing.bookId, `REC-${claimId}`, secretText);
+        recoveryUrl = `/api/books/${encodeURIComponent(existing.bookSlug)}/pdf?token=${encodeURIComponent(recToken)}`;
+      }
+      const updatedClaim: DownloadSupportClaim = {
+        ...existing,
+        status: 'resolved',
+        recoveryDownloadUrl: recoveryUrl || existing.recoveryDownloadUrl,
+        resolvedAt: new Date().toISOString(),
+      };
+      await writeEdgeStateList(
+        'admin-claims-v1',
+        claims.map((c) => (c.claimId === claimId ? updatedClaim : c))
+      );
+      return jsonResponse({ success: true, claim: updatedClaim, recoveryDownloadUrl: recoveryUrl }, 200, request);
     }
     if (pathname.startsWith('/api/books/') && request.method === 'GET') {
       const parts = pathname.replace('/api/books/', '').split('/').filter(Boolean);
@@ -452,9 +661,23 @@ export default {
         const isFree = matched.priceInr <= 0 && matched.priceUsd <= 0;
         const tokenParam = url.searchParams.get('token') || '';
         const secretText = env.SESSION_SECRET || 'mdn-books-edge-signing-key';
-        const tokenValid = isFree || (await verifyEdgeBookToken(tokenParam, matched.id, secretText));
-        if (!tokenValid) {
-          return jsonResponse({ success: false, error: 'Valid purchase token required to download paid PDF.' }, 403, request);
+        if (!isFree) {
+          const decoded = await verifyAndDecodeEdgeBookToken(tokenParam, matched.id, secretText);
+          if (!decoded.valid || !decoded.jti) {
+            return jsonResponse({ success: false, error: 'Valid purchase token required to download paid PDF.' }, 403, request);
+          }
+          if (await isEdgeTokenConsumed(decoded.jti)) {
+            return jsonResponse(
+              {
+                success: false,
+                code: 'DOWNLOAD_LIMIT_REACHED',
+                error: 'Only 1 PDF download is allowed per payment. Submit your Email & Phone in Payment Help if download failed.',
+              },
+              403,
+              request
+            );
+          }
+          await markEdgeTokenConsumed(decoded.jti, decoded.orderId);
         }
         if (!matched.sourcePdfUrl) {
           return jsonResponse({ success: false, error: 'No bundled server PDF configured for this book.' }, 404, request);
@@ -465,6 +688,7 @@ export default {
         }
         const headers = new Headers(pdfRes.headers);
         headers.set('Content-Type', 'application/pdf');
+        headers.set('Cache-Control', 'no-store');
         headers.set('Content-Disposition', `attachment; filename="${sanitizeBookSlug(matched.slug)}.pdf"`);
         return new Response(pdfRes.body, { status: 200, headers });
       }

@@ -16,29 +16,37 @@ import { generateXmlSitemap, getSitemapEntries } from './src/services/sitemapGen
 import { buildVideoInquiryMailto, validateVideoEditingInquiry } from './src/data/videoEditingData';
 import {
   BookDefinition,
+  BookOrderRecord,
+  DownloadSupportClaim,
   formatBookPrice,
   getBookBySlugFromList,
   sanitizeBookSlug,
   validateNewBookInput,
   validateOrderVerification,
+  validateSupportClaimInput,
 } from './src/data/booksCatalogData';
 import {
+  addServerSupportClaim,
   claimServerAdminPasskey,
+  consumeServerBookDownloadToken,
   deleteServerBook,
   deleteServerCustomSitemapItem,
   getServerAdminAuthStatus,
   issueBookDownloadToken,
   loginServerAdminPasskey,
+  readServerBookOrders,
   readServerBookPdfBytes,
   readServerBooksCatalog,
   readServerCustomSitemapItems,
   readServerSellerConfigPublic,
+  readServerSupportClaims,
+  recordServerBookOrder,
+  resolveServerSupportClaim,
   saveServerBookPdfBytes,
   saveServerSellerConfig,
   upsertServerBook,
   upsertServerCustomSitemapItem,
   verifyAdminBearerHeader,
-  verifyBookDownloadToken,
   verifyServerBookAccessCode,
 } from './src/utils/serverBookStore';
 import {
@@ -875,7 +883,7 @@ app.delete('/api/books/:id', (req, res) => {
 });
 
 app.post('/api/books/checkout', (req, res) => {
-  const { bookId, buyerName, buyerEmail, paymentMethod, referenceCode } = req.body || {};
+  const { bookId, buyerName, buyerEmail, buyerPhone, paymentMethod, referenceCode } = req.body || {};
   const books = readServerBooksCatalog();
   const book = books.find((b) => b.id === bookId || sanitizeBookSlug(b.slug) === sanitizeBookSlug(String(bookId || '')));
   if (!book || !book.published) {
@@ -887,6 +895,7 @@ app.post('/api/books/checkout', (req, res) => {
   const validation = validateOrderVerification({
     buyerName,
     buyerEmail,
+    buyerPhone,
     paymentMethod: effectiveMethod,
     referenceCode,
   });
@@ -900,22 +909,91 @@ app.post('/api/books/checkout', (req, res) => {
 
   const orderId = `MDN-BK-${Date.now().toString(36).toUpperCase()}`;
   const downloadToken = issueBookDownloadToken(book.id, orderId);
+  const orderRecord: BookOrderRecord = {
+    orderId,
+    bookId: book.id,
+    bookSlug: book.slug,
+    bookTitle: book.title,
+    buyerName: validation.sanitized.buyerName,
+    buyerEmail: validation.sanitized.buyerEmail,
+    buyerPhone: validation.sanitized.buyerPhone,
+    paymentMethod: effectiveMethod,
+    referenceCode: isFree ? 'FREE-EDITION' : validation.sanitized.referenceCode,
+    amountLabel: formatBookPrice(book, 'INR').current,
+    downloadsUsed: 0,
+    maxDownloads: 1,
+    createdAt: new Date().toISOString(),
+  };
+  if (!isFree) {
+    recordServerBookOrder(orderRecord);
+  }
   return res.json({
     success: true,
-    order: {
-      orderId,
-      bookId: book.id,
-      bookSlug: book.slug,
-      bookTitle: book.title,
-      buyerName: validation.sanitized.buyerName,
-      buyerEmail: validation.sanitized.buyerEmail,
-      paymentMethod: effectiveMethod,
-      referenceCode: isFree ? 'FREE-EDITION' : validation.sanitized.referenceCode,
-      amountLabel: formatBookPrice(book, 'INR').current,
-      createdAt: new Date().toISOString(),
-    },
+    order: orderRecord,
     downloadToken,
   });
+});
+
+app.post('/api/books/support-claim', (req, res) => {
+  const validation = validateSupportClaimInput(req.body || {});
+  if (!validation.valid) {
+    return res.status(400).json({ success: false, errors: validation.errors });
+  }
+  const books = readServerBooksCatalog();
+  const matchedBook =
+    books.find(
+      (b) => b.id === validation.sanitized.bookId || sanitizeBookSlug(b.slug) === sanitizeBookSlug(validation.sanitized.bookId)
+    ) || books[0];
+
+  const claim: DownloadSupportClaim = {
+    claimId: `MDN-CLM-${Date.now().toString(36).toUpperCase()}`,
+    bookId: matchedBook ? matchedBook.id : validation.sanitized.bookId || 'unknown',
+    bookSlug: matchedBook ? matchedBook.slug : 'unknown',
+    bookTitle: matchedBook ? matchedBook.title : 'PDF Book Order',
+    buyerEmail: validation.sanitized.buyerEmail,
+    buyerPhone: validation.sanitized.buyerPhone,
+    paymentMethod: String(req.body?.paymentMethod || 'UPI_UTR').slice(0, 30),
+    referenceCode: validation.sanitized.referenceCode,
+    note: validation.sanitized.note || 'Payment completed but PDF download did not complete.',
+    status: 'pending',
+    createdAt: new Date().toISOString(),
+  };
+
+  addServerSupportClaim(claim);
+  return res.json({
+    success: true,
+    claim,
+    message: 'Your Email & Phone details have been sent to Admin Panel for verification.',
+  });
+});
+
+app.get('/api/books/admin/records', (req, res) => {
+  if (!verifyAdminBearerHeader(req.get('authorization'))) {
+    return res.status(401).json({ success: false, error: 'Admin authorization required.' });
+  }
+  return res.json({
+    success: true,
+    orders: readServerBookOrders(),
+    claims: readServerSupportClaims(),
+  });
+});
+
+app.post('/api/books/admin/claims/:id/resolve', (req, res) => {
+  if (!verifyAdminBearerHeader(req.get('authorization'))) {
+    return res.status(401).json({ success: false, error: 'Admin authorization required.' });
+  }
+  const claimId = String(req.params.id || '').trim();
+  const existing = readServerSupportClaims().find((c) => c.claimId === claimId);
+  if (!existing) {
+    return res.status(404).json({ success: false, error: 'Claim not found.' });
+  }
+  let recoveryUrl: string | undefined;
+  if (req.body?.generateRecoveryLink) {
+    const recoveryToken = issueBookDownloadToken(existing.bookId, `REC-${claimId}`);
+    recoveryUrl = `/api/books/${encodeURIComponent(existing.bookSlug)}/pdf?token=${encodeURIComponent(recoveryToken)}`;
+  }
+  const updated = resolveServerSupportClaim(claimId, recoveryUrl);
+  return res.json({ success: true, claim: updated, recoveryDownloadUrl: recoveryUrl });
 });
 
 app.get('/api/books/:slug/pdf', (req, res) => {
@@ -926,8 +1004,18 @@ app.get('/api/books/:slug/pdf', (req, res) => {
   }
   const isFree = book.priceInr <= 0 && book.priceUsd <= 0;
   const token = String(req.query.token || '');
-  if (!isFree && !verifyBookDownloadToken(token, book.id)) {
-    return res.status(403).json({ success: false, error: 'Valid purchase token required to download paid PDF.' });
+  if (!isFree) {
+    const check = consumeServerBookDownloadToken(token, book.id);
+    if (!check.allowed) {
+      if (check.reason === 'LIMIT_REACHED') {
+        return res.status(403).json({
+          success: false,
+          code: 'DOWNLOAD_LIMIT_REACHED',
+          error: 'Only 1 PDF download is allowed per payment. Submit your Email & Phone in Payment Help if download failed.',
+        });
+      }
+      return res.status(403).json({ success: false, error: 'Valid purchase token required to download paid PDF.' });
+    }
   }
   let bytes = readServerBookPdfBytes(book.id);
   if (!bytes && book.sourcePdfUrl && book.sourcePdfUrl.startsWith('/assets/')) {
@@ -942,6 +1030,7 @@ app.get('/api/books/:slug/pdf', (req, res) => {
     return res.status(404).json({ success: false, error: 'No custom server PDF uploaded for this book.' });
   }
   res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Content-Disposition', `attachment; filename="${sanitizeBookSlug(book.slug)}.pdf"`);
   return res.send(bytes);
 });
@@ -965,7 +1054,7 @@ app.get('/api/books/payment-gateways', (_req, res) => {
 });
 
 app.post('/api/payments/razorpay/create-order', async (req, res) => {
-  const { bookId, buyerName, buyerEmail } = req.body || {};
+  const { bookId, buyerName, buyerEmail, buyerPhone } = req.body || {};
   const books = readServerBooksCatalog();
   const book = books.find((b) => b.id === bookId || sanitizeBookSlug(b.slug) === sanitizeBookSlug(String(bookId || '')));
   if (!book || !book.published) {
@@ -974,12 +1063,13 @@ app.post('/api/payments/razorpay/create-order', async (req, res) => {
   const result = await createRazorpayOrderServer(getPaymentGatewayRuntimeConfig(), book, {
     buyerName,
     buyerEmail,
+    buyerPhone,
   });
   return res.status(result.status).json(result.body);
 });
 
 app.post('/api/payments/razorpay/verify', async (req, res) => {
-  const { bookId, buyerName, buyerEmail, razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body || {};
+  const { bookId, buyerName, buyerEmail, buyerPhone, razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body || {};
   const books = readServerBooksCatalog();
   const book = books.find((b) => b.id === bookId || sanitizeBookSlug(b.slug) === sanitizeBookSlug(String(bookId || '')));
   if (!book || !book.published) {
@@ -988,14 +1078,17 @@ app.post('/api/payments/razorpay/verify', async (req, res) => {
   const result = await verifyRazorpayPaymentServer(
     getPaymentGatewayRuntimeConfig(),
     book,
-    { buyerName, buyerEmail, razorpay_order_id, razorpay_payment_id, razorpay_signature },
+    { buyerName, buyerEmail, buyerPhone, razorpay_order_id, razorpay_payment_id, razorpay_signature },
     (bId, oId) => issueBookDownloadToken(bId, oId)
   );
+  if (result.status === 200 && result.body?.order) {
+    recordServerBookOrder(result.body.order as BookOrderRecord);
+  }
   return res.status(result.status).json(result.body);
 });
 
 app.post('/api/payments/stripe/create-session', async (req, res) => {
-  const { bookId, buyerName, buyerEmail, currency } = req.body || {};
+  const { bookId, buyerName, buyerEmail, buyerPhone, currency } = req.body || {};
   const books = readServerBooksCatalog();
   const book = books.find((b) => b.id === bookId || sanitizeBookSlug(b.slug) === sanitizeBookSlug(String(bookId || '')));
   if (!book || !book.published) {
@@ -1004,7 +1097,7 @@ app.post('/api/payments/stripe/create-session', async (req, res) => {
   const result = await createStripeCheckoutSessionServer(
     getPaymentGatewayRuntimeConfig(),
     book,
-    { buyerName, buyerEmail, currency },
+    { buyerName, buyerEmail, buyerPhone, currency },
     getExpressRequestOrigin(req)
   );
   return res.status(result.status).json(result.body);
@@ -1019,6 +1112,9 @@ app.post('/api/payments/stripe/verify', async (req, res) => {
     String(sessionId || ''),
     (bId, oId) => issueBookDownloadToken(bId, oId)
   );
+  if (result.status === 200 && result.body?.order) {
+    recordServerBookOrder(result.body.order as BookOrderRecord);
+  }
   return res.status(result.status).json(result.body);
 });
 

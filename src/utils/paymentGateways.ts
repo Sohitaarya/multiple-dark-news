@@ -55,19 +55,23 @@ export function getPublicGatewayStatus(cfg: PaymentGatewayRuntimeConfig): Public
 export function validateBuyerIdentity(input: {
   buyerName?: unknown;
   buyerEmail?: unknown;
-}): { valid: boolean; errors: string[]; buyerName: string; buyerEmail: string } {
+  buyerPhone?: unknown;
+}): { valid: boolean; errors: string[]; buyerName: string; buyerEmail: string; buyerPhone: string } {
   const errors: string[] = [];
-  const buyerName = String(input.buyerName || '').trim();
+  const rawName = String(input.buyerName || '').trim();
   const buyerEmail = String(input.buyerEmail || '').trim().toLowerCase();
+  const buyerPhone = String(input.buyerPhone || '').replace(/[^0-9]/g, '');
 
-  if (buyerName.length < 2 || buyerName.length > 100) {
-    errors.push('Please enter your full name (2–100 characters).');
-  }
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(buyerEmail) || buyerEmail.length > 160) {
-    errors.push('Please enter a valid email address for your receipt.');
+    errors.push('Please enter a valid email address for your digital receipt.');
   }
+  if (buyerPhone.length < 10 || buyerPhone.length > 15) {
+    errors.push('Please enter a valid 10-digit phone / WhatsApp number.');
+  }
+  const fallbackName = buyerEmail.includes('@') ? buyerEmail.split('@')[0].slice(0, 40) : 'Reader';
+  const buyerName = rawName.length >= 2 ? rawName.slice(0, 100) : fallbackName || 'Reader';
 
-  return { valid: errors.length === 0, errors, buyerName, buyerEmail };
+  return { valid: errors.length === 0, errors, buyerName, buyerEmail, buyerPhone };
 }
 
 export function resolveSafeCheckoutOrigin(requestOrigin: string, configuredAppUrl?: string): string {
@@ -131,23 +135,49 @@ export async function verifyRazorpayPaymentSignature(params: {
 }
 
 export async function issueEdgeBookToken(bookId: string, orderId: string, signingSecret: string): Promise<string> {
-  const payload = btoa(JSON.stringify({ bookId, orderId, exp: Date.now() + 7 * 24 * 60 * 60 * 1000 }));
+  const jtiBytes = new Uint8Array(8);
+  crypto.getRandomValues(jtiBytes);
+  const jti = toHex(jtiBytes);
+  const payload = btoa(
+    JSON.stringify({
+      bookId,
+      orderId,
+      jti,
+      maxDownloads: 1,
+      exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
+    })
+  );
   const sigHex = await computeHmacSha256Hex(signingSecret, payload);
   return `${payload}.${sigHex}`;
 }
 
-export async function verifyEdgeBookToken(token: string, expectedBookId: string, signingSecret: string): Promise<boolean> {
-  if (!token || !token.includes('.')) return false;
+export async function verifyAndDecodeEdgeBookToken(
+  token: string,
+  expectedBookId: string,
+  signingSecret: string
+): Promise<{ valid: boolean; jti?: string; orderId?: string }> {
+  if (!token || !token.includes('.')) return { valid: false };
   const [payload, sigHex] = token.split('.');
-  if (!payload || !sigHex || !/^[a-f0-9]{64}$/.test(sigHex)) return false;
+  if (!payload || !sigHex || !/^[a-f0-9]{64}$/.test(sigHex)) return { valid: false };
   const expectedSig = await computeHmacSha256Hex(signingSecret, payload);
-  if (!constantTimeEqualStr(expectedSig, sigHex)) return false;
+  if (!constantTimeEqualStr(expectedSig, sigHex)) return { valid: false };
   try {
-    const parsed = JSON.parse(atob(payload)) as { bookId?: string; exp?: number };
-    return parsed.bookId === expectedBookId && typeof parsed.exp === 'number' && parsed.exp > Date.now();
+    const parsed = JSON.parse(atob(payload)) as {
+      bookId?: string;
+      orderId?: string;
+      jti?: string;
+      exp?: number;
+    };
+    const ok = parsed.bookId === expectedBookId && typeof parsed.exp === 'number' && parsed.exp > Date.now();
+    return ok ? { valid: true, jti: parsed.jti || `${parsed.orderId || expectedBookId}`, orderId: parsed.orderId } : { valid: false };
   } catch {
-    return false;
+    return { valid: false };
   }
+}
+
+export async function verifyEdgeBookToken(token: string, expectedBookId: string, signingSecret: string): Promise<boolean> {
+  const decoded = await verifyAndDecodeEdgeBookToken(token, expectedBookId, signingSecret);
+  return decoded.valid;
 }
 
 function encodeBasicAuth(user: string, pass: string): string {
@@ -157,7 +187,7 @@ function encodeBasicAuth(user: string, pass: string): string {
 export async function createRazorpayOrderServer(
   cfg: PaymentGatewayRuntimeConfig,
   book: BookDefinition,
-  input: { buyerName?: unknown; buyerEmail?: unknown }
+  input: { buyerName?: unknown; buyerEmail?: unknown; buyerPhone?: unknown }
 ): Promise<{ status: number; body: Record<string, unknown> }> {
   const keyId = (cfg.razorpayKeyId || '').trim();
   const keySecret = (cfg.razorpayKeySecret || '').trim();
@@ -199,6 +229,7 @@ export async function createRazorpayOrderServer(
           bookSlug: book.slug,
           buyerName: buyer.buyerName,
           buyerEmail: buyer.buyerEmail,
+          buyerPhone: buyer.buyerPhone,
         },
       }),
     });
@@ -228,6 +259,7 @@ export async function createRazorpayOrderServer(
         bookTitle: book.title,
         buyerName: buyer.buyerName,
         buyerEmail: buyer.buyerEmail,
+        buyerPhone: buyer.buyerPhone,
       },
     };
   } catch (err: any) {
@@ -241,6 +273,7 @@ export async function verifyRazorpayPaymentServer(
   input: {
     buyerName?: unknown;
     buyerEmail?: unknown;
+    buyerPhone?: unknown;
     razorpay_order_id?: unknown;
     razorpay_payment_id?: unknown;
     razorpay_signature?: unknown;
@@ -309,9 +342,12 @@ export async function verifyRazorpayPaymentServer(
         bookTitle: book.title,
         buyerName: buyer.buyerName || 'Reader',
         buyerEmail: buyer.buyerEmail || '',
+        buyerPhone: buyer.buyerPhone || '',
         paymentMethod: 'PAYMENT_LINK',
         referenceCode: rzpPaymentId,
         amountLabel: formatBookPrice(book, 'INR').current,
+        downloadsUsed: 0,
+        maxDownloads: 1,
         createdAt: new Date().toISOString(),
       },
       downloadToken,
@@ -342,7 +378,7 @@ export function computeStripeAmount(
 export async function createStripeCheckoutSessionServer(
   cfg: PaymentGatewayRuntimeConfig,
   book: BookDefinition,
-  input: { buyerName?: unknown; buyerEmail?: unknown; currency?: string },
+  input: { buyerName?: unknown; buyerEmail?: unknown; buyerPhone?: unknown; currency?: string },
   requestOrigin: string
 ): Promise<{ status: number; body: Record<string, unknown> }> {
   const secretKey = (cfg.stripeSecretKey || '').trim();
@@ -395,6 +431,7 @@ export async function createStripeCheckoutSessionServer(
   form.set('metadata[bookSlug]', book.slug);
   form.set('metadata[buyerName]', buyer.buyerName);
   form.set('metadata[buyerEmail]', buyer.buyerEmail);
+  form.set('metadata[buyerPhone]', buyer.buyerPhone);
   form.set('metadata[expectedCurrency]', pricing.currency);
   form.set('metadata[expectedUnitAmount]', String(pricing.unitAmount));
 
@@ -463,7 +500,7 @@ export async function verifyStripeCheckoutSessionServer(
       currency?: string;
       customer_details?: { email?: string; name?: string };
       customer_email?: string;
-      metadata?: { bookId?: string; buyerName?: string; buyerEmail?: string; expectedUnitAmount?: string };
+      metadata?: { bookId?: string; buyerName?: string; buyerEmail?: string; buyerPhone?: string; expectedUnitAmount?: string };
       error?: { message?: string };
     };
 
@@ -513,9 +550,12 @@ export async function verifyStripeCheckoutSessionServer(
           bookTitle: book.title,
           buyerName: session.metadata?.buyerName || session.customer_details?.name || 'Global Reader',
           buyerEmail: session.metadata?.buyerEmail || session.customer_details?.email || session.customer_email || '',
+          buyerPhone: session.metadata?.buyerPhone || '',
           paymentMethod: 'PAYMENT_LINK',
           referenceCode: session.id,
           amountLabel,
+          downloadsUsed: 0,
+          maxDownloads: 1,
           createdAt: new Date().toISOString(),
         },
         downloadToken,

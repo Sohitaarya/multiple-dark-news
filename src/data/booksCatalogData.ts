@@ -80,10 +80,30 @@ export interface BookOrderRecord {
   bookTitle: string;
   buyerName: string;
   buyerEmail: string;
+  buyerPhone?: string;
   paymentMethod: PaymentMethodKind;
   referenceCode: string;
   amountLabel: string;
+  downloadsUsed?: number;
+  maxDownloads?: number;
+  downloadToken?: string;
   createdAt: string;
+}
+
+export interface DownloadSupportClaim {
+  claimId: string;
+  bookId: string;
+  bookSlug: string;
+  bookTitle: string;
+  buyerEmail: string;
+  buyerPhone: string;
+  paymentMethod?: string;
+  referenceCode?: string;
+  note?: string;
+  status: 'pending' | 'resolved';
+  recoveryDownloadUrl?: string;
+  createdAt: string;
+  resolvedAt?: string;
 }
 
 export const COVER_PRESETS: Array<{ id: string; label: string; url: string }> = [
@@ -825,23 +845,97 @@ export function buildManualBookPurchaseWhatsappUrl(
   return `https://wa.me/?text=${msg}`;
 }
 
+export function normalizePhoneDigits(raw: unknown): string {
+  return String(raw || '').replace(/[^0-9]/g, '');
+}
+
+export function validateBuyerContact(input: {
+  buyerName?: unknown;
+  buyerEmail?: unknown;
+  buyerPhone?: unknown;
+}): {
+  valid: boolean;
+  errors: string[];
+  sanitized: { buyerName: string; buyerEmail: string; buyerPhone: string };
+} {
+  const errors: string[] = [];
+  const rawName = String(input.buyerName || '').trim();
+  const buyerEmail = String(input.buyerEmail || '').trim().toLowerCase();
+  const phoneDigits = normalizePhoneDigits(input.buyerPhone);
+
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(buyerEmail) || buyerEmail.length > 160) {
+    errors.push('Please enter a valid email address.');
+  }
+  if (phoneDigits.length < 10 || phoneDigits.length > 15) {
+    errors.push('Please enter a valid 10-digit mobile / WhatsApp phone number.');
+  }
+  const fallbackName = buyerEmail.includes('@') ? buyerEmail.split('@')[0].slice(0, 40) : 'Reader';
+  const buyerName = rawName.length >= 2 ? rawName.slice(0, 100) : fallbackName || 'Reader';
+
+  return {
+    valid: errors.length === 0,
+    errors,
+    sanitized: { buyerName, buyerEmail, buyerPhone: phoneDigits },
+  };
+}
+
+export function validateSupportClaimInput(input: {
+  buyerEmail?: unknown;
+  buyerPhone?: unknown;
+  bookId?: unknown;
+  referenceCode?: unknown;
+  note?: unknown;
+}): {
+  valid: boolean;
+  errors: string[];
+  sanitized: {
+    buyerEmail: string;
+    buyerPhone: string;
+    bookId: string;
+    referenceCode: string;
+    note: string;
+  };
+} {
+  const contact = validateBuyerContact({
+    buyerEmail: input.buyerEmail,
+    buyerPhone: input.buyerPhone,
+  });
+  const errors = [...contact.errors];
+  const bookId = String(input.bookId || '').trim();
+  const referenceCode = String(input.referenceCode || '').trim().slice(0, 60);
+  const note = String(input.note || '').trim().slice(0, 500);
+
+  return {
+    valid: errors.length === 0,
+    errors,
+    sanitized: {
+      buyerEmail: contact.sanitized.buyerEmail,
+      buyerPhone: contact.sanitized.buyerPhone,
+      bookId,
+      referenceCode,
+      note,
+    },
+  };
+}
+
 export function validateOrderVerification(input: {
   buyerName?: string;
   buyerEmail?: string;
+  buyerPhone?: string;
   paymentMethod?: PaymentMethodKind;
   referenceCode?: string;
-}): { valid: boolean; errors: string[]; sanitized: { buyerName: string; buyerEmail: string; referenceCode: string } } {
+}): {
+  valid: boolean;
+  errors: string[];
+  sanitized: { buyerName: string; buyerEmail: string; buyerPhone: string; referenceCode: string };
+} {
   const errors: string[] = [];
-  const buyerName = String(input.buyerName || '').trim();
-  const buyerEmail = String(input.buyerEmail || '').trim().toLowerCase();
+  const contact = validateBuyerContact(input);
   const referenceCode = String(input.referenceCode || '').trim();
   const method = input.paymentMethod || 'FREE';
 
   if (method !== 'FREE') {
-    if (buyerName.length < 2) errors.push('Please enter your full name (at least 2 characters).');
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(buyerEmail)) {
-      errors.push('Please enter a valid email address for your digital receipt.');
-    }
+    errors.push(...contact.errors);
     if (method === 'UPI_UTR' && !/^[A-Za-z0-9_-]{8,30}$/.test(referenceCode)) {
       errors.push('Enter a valid 8–30 character UPI UTR / Transaction Reference ID.');
     }
@@ -856,7 +950,12 @@ export function validateOrderVerification(input: {
   return {
     valid: errors.length === 0,
     errors,
-    sanitized: { buyerName: buyerName || 'Reader', buyerEmail, referenceCode },
+    sanitized: {
+      buyerName: contact.sanitized.buyerName,
+      buyerEmail: contact.sanitized.buyerEmail,
+      buyerPhone: contact.sanitized.buyerPhone,
+      referenceCode,
+    },
   };
 }
 
