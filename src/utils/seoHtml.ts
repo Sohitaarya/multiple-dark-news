@@ -1,5 +1,6 @@
 import { getToolBySlug } from '../data/toolsRegistry';
 import { getCategoryById } from '../data/categories';
+import { BUILTIN_BOOKS_CATALOG, BookDefinition, getBookBySlugFromList } from '../data/booksCatalogData';
 import { ToolCategory } from '../types/tools';
 import { RouteMatch } from './routing';
 
@@ -12,7 +13,7 @@ export interface RouteSeoMeta {
 
 const BASE_ORIGIN = 'https://tools.multipledarknews.com';
 
-export function resolveRouteSeoMeta(match: RouteMatch): RouteSeoMeta {
+export function resolveRouteSeoMeta(match: RouteMatch, booksList: BookDefinition[] = BUILTIN_BOOKS_CATALOG): RouteSeoMeta {
   if (match.is404 || match.view === '404') {
     return {
       title: '404 Page Not Found | MultipleDarkNews Tools Ecosystem',
@@ -27,6 +28,35 @@ export function resolveRouteSeoMeta(match: RouteMatch): RouteSeoMeta {
       title: 'Sohit Aarya — Developer, Creator & Founder | 331 Online Tools Ecosystem',
       description: 'Official profile of Sohit Aarya. Full-stack developer, digital creator, and founder of MultipleDarkNews and the 331 in-browser tools platform.',
       canonicalUrl: `${BASE_ORIGIN}/sohit-aarya`,
+      noIndex: false,
+    };
+  }
+
+  if (match.view === 'video-editing') {
+    return {
+      title: 'Professional Video Editing Services | MultipleDarkNews',
+      description: 'Professional video editing, cinematic color grading, Instagram Reels, YouTube videos, high-converting video advertisements, motion graphics, and AI-assisted production by Sohit Aarya.',
+      canonicalUrl: `${BASE_ORIGIN}/video-editing`,
+      noIndex: false,
+    };
+  }
+
+  if (match.view === 'books') {
+    if (match.param) {
+      const book = getBookBySlugFromList(booksList, match.param);
+      if (book) {
+        return {
+          title: `${book.title} — PDF Book | MultipleDarkNews Store`,
+          description: `${book.subtitle}. Instant digital PDF download (${book.pages} pages, ${book.language}) by ${book.author}.`,
+          canonicalUrl: `${BASE_ORIGIN}/books/${book.slug}`,
+          noIndex: false,
+        };
+      }
+    }
+    return {
+      title: 'Digital PDF Books Store & Guides | MultipleDarkNews',
+      description: 'Explore premium digital PDF books, engineering playbooks, video ad guides, SEO manuals, and free starter eBooks with instant PDF downloads by Sohit Aarya.',
+      canonicalUrl: `${BASE_ORIGIN}/books`,
       noIndex: false,
     };
   }

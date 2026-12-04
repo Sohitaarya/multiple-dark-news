@@ -9,11 +9,15 @@ import { AuditReportPage } from './components/pages/AuditReportPage';
 import { LegalPage } from './components/pages/LegalPage';
 import { IntegrationGuidePage } from './components/pages/IntegrationGuidePage';
 import { SohitPortfolioPage } from './components/portfolio/SohitPortfolioPage';
+import { VideoEditingServicesPage } from './components/pages/VideoEditingServicesPage';
+import { BookStorePage } from './components/pages/BookStorePage';
 import { NotFoundPage } from './components/pages/NotFoundPage';
 import { SEOHead } from './components/common/SEOHead';
 import { GoogleAdsenseScript } from './components/common/GoogleAdsense';
 import { getToolBySlug } from './data/toolsRegistry';
 import { getCategoryById } from './data/categories';
+import { getBookBySlugFromList } from './data/booksCatalogData';
+import { getBooksCatalog } from './services/booksStoreService';
 import { ToolCategory } from './types/tools';
 import { resolveAppRoute } from './utils/routing';
 import {
@@ -71,6 +75,10 @@ export default function App() {
       {
         findToolBySlug: (slug) => getToolBySlug(slug),
         hasCategory: (catId) => Boolean(getCategoryById(catId as ToolCategory)),
+        findBookBySlug: (slug) => {
+          const b = getBookBySlugFromList(getBooksCatalog(), slug);
+          return b ? { slug: b.slug } : undefined;
+        },
       }
     );
 
@@ -136,6 +144,10 @@ export default function App() {
         cleanPath = '/';
       } else if (['admin', 'audit', 'privacy', 'terms', 'integration'].includes(currentView)) {
         cleanPath = `/${currentView}`;
+      } else if (currentView === 'video-editing') {
+        cleanPath = '/video-editing';
+      } else if (currentView === 'books') {
+        cleanPath = currentParam ? `/books/${currentParam}` : '/books';
       }
 
       try {
@@ -171,6 +183,10 @@ export default function App() {
       cleanPath = '/';
     } else if (['admin', 'audit', 'privacy', 'terms', 'integration'].includes(effectiveView)) {
       cleanPath = `/${effectiveView}`;
+    } else if (effectiveView === 'video-editing') {
+      cleanPath = '/video-editing';
+    } else if (effectiveView === 'books') {
+      cleanPath = param ? `/books/${param}` : '/books';
     }
 
     // 1. Update HTML5 History pushState so browser address bar displays clean, readable, unique URL without hash symbols
@@ -262,6 +278,46 @@ export default function App() {
       { name: 'Home', url: 'https://tools.multipledarknews.com' },
       { name: 'Website Integration Guide', url: 'https://tools.multipledarknews.com/integration' },
     ];
+  } else if (currentView === 'video-editing') {
+    seoTitle = 'Professional Video Editing Services | MultipleDarkNews';
+    seoDescription = 'Professional video editing, cinematic visuals, Instagram Reels, YouTube videos, high-converting video advertisements, motion graphics, and AI-assisted production by Sohit Aarya.';
+    canonicalUrl = 'https://tools.multipledarknews.com/video-editing';
+    keywords = [
+      'video editing services',
+      'professional video editor',
+      'video ads production',
+      'cinematic video editing',
+      'reels and shorts editor',
+      'sohit aarya video editing',
+      'multipledarknews',
+    ];
+    breadcrumbs = [
+      { name: 'Home', url: 'https://tools.multipledarknews.com' },
+      { name: 'Sohit Aarya', url: 'https://tools.multipledarknews.com/sohit-aarya' },
+      { name: 'Video Editing Services', url: 'https://tools.multipledarknews.com/video-editing' },
+    ];
+  } else if (currentView === 'books') {
+    const matchedBook = currentParam ? getBookBySlugFromList(getBooksCatalog(), currentParam) : undefined;
+    if (matchedBook) {
+      seoTitle = `${matchedBook.title} — PDF Book | MultipleDarkNews Store`;
+      seoDescription = `${matchedBook.subtitle}. Instant digital PDF download (${matchedBook.pages} pages, ${matchedBook.language}) by ${matchedBook.author}.`;
+      canonicalUrl = `https://tools.multipledarknews.com/books/${matchedBook.slug}`;
+      keywords = ['pdf book', matchedBook.category.toLowerCase(), matchedBook.author.toLowerCase(), 'digital ebook pdf'];
+      breadcrumbs = [
+        { name: 'Home', url: 'https://tools.multipledarknews.com' },
+        { name: 'PDF Books', url: 'https://tools.multipledarknews.com/books' },
+        { name: matchedBook.title, url: `https://tools.multipledarknews.com/books/${matchedBook.slug}` },
+      ];
+    } else {
+      seoTitle = 'Digital PDF Books Store & Guides | MultipleDarkNews';
+      seoDescription = 'Explore technical PDF books, video ad playbooks, SEO manuals, and free starter guides with instant PDF download by Sohit Aarya.';
+      canonicalUrl = 'https://tools.multipledarknews.com/books';
+      keywords = ['pdf books store', 'digital ebooks', 'sohit aarya books', 'instant pdf download'];
+      breadcrumbs = [
+        { name: 'Home', url: 'https://tools.multipledarknews.com' },
+        { name: 'PDF Books Store', url: 'https://tools.multipledarknews.com/books' },
+      ];
+    }
   } else if (currentView === '404') {
     seoTitle = '404 Page Not Found | MultipleDarkNews Tools Ecosystem';
     seoDescription = 'The requested tool or page route was not found in the 331-tool registry.';
@@ -305,6 +361,8 @@ export default function App() {
             onOpenCategory={(cat) => handleNavigate('category', cat)}
             onNavigateToolsSuite={() => handleNavigate('tools')}
             onNavigateAdmin={() => handleNavigate('admin')}
+            onOpenVideoEditing={() => handleNavigate('video-editing')}
+            onOpenBooksStore={() => handleNavigate('books')}
           />
         ) : (
           <>
@@ -352,6 +410,14 @@ export default function App() {
 
               {(currentView === 'privacy' || currentView === 'terms') && (
                 <LegalPage key={currentView} type={currentView as 'privacy' | 'terms'} />
+              )}
+
+              {currentView === 'video-editing' && (
+                <VideoEditingServicesPage onNavigate={handleNavigate} />
+              )}
+
+              {currentView === 'books' && (
+                <BookStorePage selectedBookSlug={currentParam} onNavigate={handleNavigate} />
               )}
             </main>
 

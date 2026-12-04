@@ -1,0 +1,160 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  BUILTIN_BOOKS_CATALOG,
+  buildUpiPaymentUri,
+  filterAndSortBooks,
+  formatBookPrice,
+  getBookBySlugFromList,
+  sanitizeBookSlug,
+  validateNewBookInput,
+  validateOrderVerification,
+} from '../data/booksCatalogData';
+import { generateXmlSitemap, getSitemapEntries } from '../services/sitemapGenerator';
+import { resolveAppRoute } from './routing';
+import { generateBookPdfBytes } from './pdfBookGenerator';
+
+test('booksCatalogData formats prices, builds UPI URIs, and filters cleanly', () => {
+  assert.ok(BUILTIN_BOOKS_CATALOG.length >= 4);
+  const freeBook = BUILTIN_BOOKS_CATALOG.find((b) => b.priceInr === 0);
+  assert.ok(freeBook, 'Should include at least one Free PDF book');
+  assert.equal(formatBookPrice(freeBook!, 'INR').isFree, true);
+  assert.equal(formatBookPrice(freeBook!, 'INR').current, 'Free PDF');
+
+  const paidBooks = filterAndSortBooks(BUILTIN_BOOKS_CATALOG, { priceFilter: 'paid' });
+  assert.ok(paidBooks.length >= 3);
+  assert.ok(paidBooks.every((b) => b.priceInr > 0));
+
+  const uri = buildUpiPaymentUri({
+    upiId: 'sohit@okicici',
+    payeeName: 'Sohit Aarya',
+    amountInr: 199,
+    note: 'Book Order',
+  });
+  assert.ok(uri.startsWith('upi://pay?'));
+  assert.ok(uri.includes('pa=sohit%40okicici'));
+  assert.ok(uri.includes('am=199.00'));
+});
+
+test('validateOrderVerification and validateNewBookInput enforce required fields', () => {
+  const badOrder = validateOrderVerification({
+    buyerName: 'A',
+    buyerEmail: 'bad-email',
+    paymentMethod: 'UPI_UTR',
+    referenceCode: '123',
+  });
+  assert.equal(badOrder.valid, false);
+  assert.ok(badOrder.errors.length >= 3);
+
+  const okOrder = validateOrderVerification({
+    buyerName: 'Rahul Sharma',
+    buyerEmail: 'rahul@example.com',
+    paymentMethod: 'UPI_UTR',
+    referenceCode: '432198765432',
+  });
+  assert.equal(okOrder.valid, true);
+
+  const validBook = validateNewBookInput({
+    title: 'AI Automation Handbook',
+    slug: 'AI Automation Handbook!',
+    description: 'Complete practical guide to automation workflows.',
+    pages: 42,
+    priceInr: 249,
+    priceUsd: 5,
+  });
+  assert.equal(validBook.valid, true);
+  assert.equal(validBook.slug, 'ai-automation-handbook');
+  assert.equal(sanitizeBookSlug('Hello World!! 2026'), 'hello-world-2026');
+});
+
+test('sitemapGenerator automatically includes books, custom posts, video editing, and deduplicates', () => {
+  const customBook = {
+    ...BUILTIN_BOOKS_CATALOG[0],
+    id: 'book-custom-post-1',
+    slug: 'custom-creator-playbook',
+    title: 'Custom Creator Playbook',
+    published: true,
+    updatedAt: '2026-12-03',
+  };
+
+  const entries = getSitemapEntries('https://tools.multipledarknews.com', {
+    books: [...BUILTIN_BOOKS_CATALOG, customBook],
+    customItems: [
+      {
+        id: 'sm1',
+        path: '/post/seo-automation-guide',
+        name: 'SEO Automation Guide',
+        category: 'post',
+        changefreq: 'weekly',
+        priority: '0.88',
+        lastmod: '2026-12-03',
+      },
+      {
+        id: 'sm_dup',
+        path: '/books',
+        name: 'Duplicate Books',
+        category: 'books',
+        changefreq: 'daily',
+        priority: '0.5',
+        lastmod: '2026-12-03',
+      },
+    ],
+  });
+
+  const locs = entries.map((e) => e.loc);
+  assert.ok(locs.includes('https://tools.multipledarknews.com/books'));
+  assert.ok(locs.includes('https://tools.multipledarknews.com/books/custom-creator-playbook'));
+  assert.ok(locs.includes('https://tools.multipledarknews.com/post/seo-automation-guide'));
+  assert.equal(locs.filter((l) => l === 'https://tools.multipledarknews.com/books').length, 1);
+
+  const xml = generateXmlSitemap('https://tools.multipledarknews.com', {
+    books: [...BUILTIN_BOOKS_CATALOG, customBook],
+  });
+  assert.ok(xml.includes('<loc>https://tools.multipledarknews.com/books/custom-creator-playbook</loc>'));
+});
+
+test('resolveAppRoute handles /books, aliases, book detail, and unknown book 404', () => {
+  const resolvers = {
+    findToolBySlug: () => undefined,
+    hasCategory: () => false,
+    findBookBySlug: (slug: string) => {
+      const b = getBookBySlugFromList(BUILTIN_BOOKS_CATALOG, slug);
+      return b ? { slug: b.slug } : undefined;
+    },
+  };
+
+  const store = resolveAppRoute('/books', '', '', resolvers);
+  assert.equal(store.view, 'books');
+  assert.equal(store.is404, false);
+  assert.equal(store.cleanPath, '/books');
+
+  const alias = resolveAppRoute('/pdf-store', '', '', resolvers);
+  assert.equal(alias.view, 'books');
+  assert.equal(alias.shouldReplaceUrl, true);
+  assert.equal(alias.cleanPath, '/books');
+
+  const detail = resolveAppRoute(`/books/${BUILTIN_BOOKS_CATALOG[0].slug}`, '', '', resolvers);
+  assert.equal(detail.view, 'books');
+  assert.equal(detail.param, BUILTIN_BOOKS_CATALOG[0].slug);
+  assert.equal(detail.is404, false);
+
+  const missing = resolveAppRoute('/books/not-a-real-book-xyz', '', '', resolvers);
+  assert.equal(missing.is404, true);
+});
+
+test('generateBookPdfBytes produces genuine multi-page PDF bytes for sample and full modes', async () => {
+  const book = BUILTIN_BOOKS_CATALOG[0];
+  const sampleBytes = await generateBookPdfBytes(book, { mode: 'sample' });
+  assert.ok(sampleBytes.byteLength > 2000);
+  const sampleHeader = new TextDecoder().decode(sampleBytes.slice(0, 5));
+  assert.equal(sampleHeader, '%PDF-');
+
+  const fullBytes = await generateBookPdfBytes(book, {
+    mode: 'full',
+    buyerName: 'Test Reader',
+    orderId: 'MDN-BK-TEST',
+  });
+  assert.ok(fullBytes.byteLength > sampleBytes.byteLength);
+  const fullHeader = new TextDecoder().decode(fullBytes.slice(0, 5));
+  assert.equal(fullHeader, '%PDF-');
+});

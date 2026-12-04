@@ -15,7 +15,9 @@ import {
   Activity,
   Layers,
   Code2,
-  Globe
+  Globe,
+  Film,
+  BookOpen
 } from 'lucide-react';
 import { CATEGORIES } from '../../data/categories';
 import { searchTools } from '../../data/toolsRegistry';
@@ -96,13 +98,13 @@ export const Header: React.FC<HeaderProps> = ({ currentView, onNavigate }) => {
   return (
     <header className="sticky top-0 z-50 bg-slate-950/90 backdrop-blur-md border-b border-slate-800 text-slate-100">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between h-16 gap-3">
+        <div className="flex items-center justify-between h-16 gap-2 min-w-0">
           
           {/* Logo & Brand */}
           <div className="flex items-center shrink-0">
             <button
               onClick={() => onNavigate('home')}
-              className="flex items-center gap-2.5 text-left group focus:outline-none whitespace-nowrap"
+              className="flex items-center gap-2 text-left group focus:outline-none whitespace-nowrap"
               aria-label="MultipleDarkNews Tools Home"
             >
               <div className="w-9 h-9 rounded-xl overflow-hidden border border-rose-500/40 bg-slate-950 flex items-center justify-center shadow-lg shadow-rose-950/50 group-hover:scale-105 transition-transform duration-200 shrink-0">
@@ -114,10 +116,10 @@ export const Header: React.FC<HeaderProps> = ({ currentView, onNavigate }) => {
                 />
               </div>
               <div className="hidden sm:block">
-                <div className="font-extrabold text-sm xl:text-base tracking-tight text-white flex items-center gap-1 whitespace-nowrap">
+                <div className="font-extrabold text-sm tracking-tight text-white flex items-center gap-1 whitespace-nowrap">
                   MultipleDarkNews <span className="text-rose-500 font-black">TOOLS</span>
                 </div>
-                <div className="text-[10px] text-slate-400 font-medium tracking-wide whitespace-nowrap">
+                <div className="hidden xl:block text-[10px] text-slate-400 font-medium tracking-wide whitespace-nowrap">
                   {t.brandSubtitle}
                 </div>
               </div>
@@ -125,7 +127,7 @@ export const Header: React.FC<HeaderProps> = ({ currentView, onNavigate }) => {
           </div>
 
           {/* Search Bar - Center */}
-          <div ref={searchRef} className="relative flex-1 min-w-[180px] max-w-xs xl:max-w-sm hidden md:block">
+          <div ref={searchRef} className="relative flex-1 min-w-[155px] xl:min-w-[185px] max-w-[220px] hidden md:block">
             <div className="relative">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
               <input
@@ -134,7 +136,7 @@ export const Header: React.FC<HeaderProps> = ({ currentView, onNavigate }) => {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 onFocus={() => searchQuery.length > 1 && setIsSearchOpen(true)}
-                className="w-full pl-9 pr-4 py-1.5 bg-slate-900/90 border border-slate-700/80 rounded-xl text-sm text-slate-100 placeholder-slate-400 focus:outline-none focus:border-rose-500 focus:ring-1 focus:ring-rose-500 transition-all shadow-inner"
+                className="w-full pl-9 pr-4 py-1.5 bg-slate-900/90 border border-slate-700/80 rounded-xl text-xs xl:text-sm text-slate-100 placeholder-slate-400 focus:outline-none focus:border-rose-500 focus:ring-1 focus:ring-rose-500 transition-all shadow-inner"
               />
               {searchQuery && (
                 <button
@@ -183,10 +185,10 @@ export const Header: React.FC<HeaderProps> = ({ currentView, onNavigate }) => {
             <div ref={catRef} className="relative">
               <button
                 onClick={() => setIsCatDropdownOpen(!isCatDropdownOpen)}
-                className="flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs xl:text-sm font-medium text-slate-200 hover:text-white hover:bg-slate-800/60 transition-colors whitespace-nowrap"
+                className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium text-slate-200 hover:text-white hover:bg-slate-800/60 transition-colors whitespace-nowrap"
                 aria-expanded={isCatDropdownOpen}
               >
-                <Grid className="w-4 h-4 text-rose-400 shrink-0" />
+                <Grid className="w-3.5 h-3.5 text-rose-400 shrink-0" />
                 <span>{t.categories}</span>
                 <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-200 ${isCatDropdownOpen ? 'rotate-180' : ''}`} />
               </button>
@@ -217,21 +219,37 @@ export const Header: React.FC<HeaderProps> = ({ currentView, onNavigate }) => {
             {/* Quick Links */}
             <button
               onClick={() => onNavigate('category', 'pdf')}
-              className={`px-2.5 py-2 rounded-lg text-xs xl:text-sm font-medium transition-colors whitespace-nowrap ${currentView === 'category' ? 'text-rose-400' : 'text-slate-300 hover:text-white hover:bg-slate-800/60'}`}
+              className={`hidden 2xl:inline-flex px-2 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${currentView === 'category' ? 'text-rose-400' : 'text-slate-300 hover:text-white hover:bg-slate-800/60'}`}
             >
               {t.pdfTools}
             </button>
 
             <button
               onClick={() => onNavigate('category', 'image')}
-              className="px-2.5 py-2 rounded-lg text-xs xl:text-sm font-medium text-slate-300 hover:text-white hover:bg-slate-800/60 transition-colors whitespace-nowrap"
+              className="hidden 2xl:inline-flex px-2 py-1.5 rounded-lg text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800/60 transition-colors whitespace-nowrap"
             >
               {t.imageTools}
             </button>
 
             <button
+              onClick={() => onNavigate('video-editing')}
+              className={`px-2 py-1.5 rounded-lg text-xs font-medium transition-colors flex items-center gap-1 whitespace-nowrap ${currentView === 'video-editing' ? 'text-rose-400 bg-slate-800/70' : 'text-slate-300 hover:text-white hover:bg-slate-800/60'}`}
+            >
+              <Film className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+              <span>Video Editing</span>
+            </button>
+
+            <button
+              onClick={() => onNavigate('books')}
+              className={`px-2 py-1.5 rounded-lg text-xs font-medium transition-colors flex items-center gap-1 whitespace-nowrap ${currentView === 'books' ? 'text-rose-400 bg-slate-800/70' : 'text-slate-300 hover:text-white hover:bg-slate-800/60'}`}
+            >
+              <BookOpen className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span>PDF Books</span>
+            </button>
+
+            <button
               onClick={() => onNavigate('audit')}
-              className="px-2.5 py-2 rounded-lg text-xs xl:text-sm font-medium text-slate-300 hover:text-white hover:bg-slate-800/60 transition-colors flex items-center gap-1 whitespace-nowrap"
+              className="hidden 2xl:inline-flex px-2 py-1.5 rounded-lg text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800/60 transition-colors items-center gap-1 whitespace-nowrap"
             >
               <Activity className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
               <span>{t.audit}</span>
@@ -240,7 +258,7 @@ export const Header: React.FC<HeaderProps> = ({ currentView, onNavigate }) => {
             {isAdmin && (
               <button
                 onClick={() => onNavigate('admin')}
-                className="px-2.5 py-1.5 rounded-xl text-xs font-bold text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 transition-all flex items-center gap-1 shadow-sm cursor-pointer whitespace-nowrap"
+                className="px-2 py-1.5 rounded-xl text-xs font-bold text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 transition-all flex items-center gap-1 shadow-sm cursor-pointer whitespace-nowrap"
                 title="Admin Mode Active (Ctrl+Shift+A)"
               >
                 <Shield className="w-3.5 h-3.5 text-amber-400 shrink-0" />
@@ -250,22 +268,22 @@ export const Header: React.FC<HeaderProps> = ({ currentView, onNavigate }) => {
 
             <button
               onClick={() => onNavigate('integration')}
-              className="px-3 py-1.5 rounded-xl text-xs font-bold text-slate-950 bg-gradient-to-r from-cyan-400 to-sky-400 hover:from-cyan-300 hover:to-sky-300 shadow-md shadow-cyan-950/40 transition-all flex items-center gap-1.5 ml-1 whitespace-nowrap"
+              className="px-2.5 py-1.5 rounded-xl text-xs font-bold text-slate-950 bg-gradient-to-r from-cyan-400 to-sky-400 hover:from-cyan-300 hover:to-sky-300 shadow-md shadow-cyan-950/40 transition-all flex items-center gap-1 ml-0.5 whitespace-nowrap"
             >
               <Code2 className="w-3.5 h-3.5 shrink-0" />
               <span>{t.addToWebsite}</span>
             </button>
           </div>
 
-          {/* Right Action: Language Selector, Sohit Aarya & Parent Site Links */}
-          <div className="flex items-center gap-2 shrink-0 whitespace-nowrap">
+          {/* Right Action: Language Selector & Sohit Aarya */}
+          <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
             <div className="hidden sm:flex items-center gap-1 bg-slate-900 border border-slate-700/80 rounded-xl px-2 py-1">
               <Globe className="w-3.5 h-3.5 text-rose-400 shrink-0" aria-hidden="true" />
               <select
                 aria-label="Select Language"
                 value={lang}
                 onChange={(e) => setLang(e.target.value as SupportedLangCode)}
-                className="bg-transparent text-xs font-semibold text-slate-200 focus:outline-none cursor-pointer pr-1"
+                className="bg-transparent text-xs font-semibold text-slate-200 focus:outline-none cursor-pointer pr-0.5"
               >
                 {SUPPORTED_LANGUAGES.map((l) => (
                   <option key={l.code} value={l.code} className="bg-slate-900 text-slate-100">
@@ -277,21 +295,11 @@ export const Header: React.FC<HeaderProps> = ({ currentView, onNavigate }) => {
 
             <button
               onClick={() => onNavigate('portfolio')}
-              className="px-3 py-1.5 rounded-xl text-xs font-bold text-white bg-gradient-to-r from-rose-600 via-red-600 to-rose-700 hover:from-rose-500 hover:to-red-500 border border-rose-500/60 shadow-md shadow-rose-950/60 transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className="px-2.5 py-1.5 rounded-xl text-xs font-bold text-white bg-gradient-to-r from-rose-600 via-red-600 to-rose-700 hover:from-rose-500 hover:to-red-500 border border-rose-500/60 shadow-md shadow-rose-950/60 transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
               <span>{t.founderCta}</span>
             </button>
-
-            <a
-              href="https://multipledarknews.com"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hidden 2xl:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:text-white bg-slate-900 hover:bg-slate-800 border border-slate-700 transition-colors whitespace-nowrap"
-            >
-              <span>multipledarknews.com</span>
-              <ExternalLink className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-            </a>
 
             {/* Mobile menu button */}
             <button
@@ -372,6 +380,20 @@ export const Header: React.FC<HeaderProps> = ({ currentView, onNavigate }) => {
             </div>
 
             <div className="pt-1 space-y-2">
+              <button
+                onClick={() => { onNavigate('books'); setIsMobileMenuOpen(false); }}
+                className="w-full py-2.5 px-4 rounded-xl text-xs font-bold text-white bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-center flex items-center justify-center gap-2"
+              >
+                <BookOpen className="w-3.5 h-3.5 text-amber-400" />
+                <span>PDF Books Store</span>
+              </button>
+              <button
+                onClick={() => { onNavigate('video-editing'); setIsMobileMenuOpen(false); }}
+                className="w-full py-2.5 px-4 rounded-xl text-xs font-bold text-white bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 text-center flex items-center justify-center gap-2"
+              >
+                <Film className="w-3.5 h-3.5 text-rose-400" />
+                <span>Video Editing Services</span>
+              </button>
               <button
                 onClick={() => { onNavigate('integration'); setIsMobileMenuOpen(false); }}
                 className="w-full py-2.5 px-4 rounded-xl text-xs font-bold text-slate-950 bg-gradient-to-r from-cyan-400 to-sky-400 text-center flex items-center justify-center gap-2 shadow-md"

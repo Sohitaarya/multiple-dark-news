@@ -11,7 +11,8 @@ import {
   ArrowUpRight,
   CheckCircle2,
   ChevronRight,
-  Code2
+  Code2,
+  Film
 } from 'lucide-react';
 import { SOHIT_AARYA_DATA, ServiceItem } from '../../data/sohitPortfolioData';
 
@@ -23,17 +24,20 @@ const ICONS_MAP: Record<string, React.ReactNode> = {
   'seo-publishing': <Search className="w-5 h-5 text-[#FF2638]" />,
   'product-dev': <Box className="w-5 h-5 text-[#FF2638]" />,
   'software-projects': <Binary className="w-5 h-5 text-[#FF2638]" />,
-  'creative-tech': <Layers className="w-5 h-5 text-[#FF2638]" />
+  'creative-tech': <Layers className="w-5 h-5 text-[#FF2638]" />,
+  'ai-video-editing': <Film className="w-5 h-5 text-[#FF2638]" />
 };
 
 interface WhatIDoSectionProps {
   onNavigateTools: () => void;
   onNavigateContact: () => void;
+  onOpenVideoEditing: () => void;
 }
 
 export const WhatIDoSection: React.FC<WhatIDoSectionProps> = ({
   onNavigateTools,
-  onNavigateContact
+  onNavigateContact,
+  onOpenVideoEditing
 }) => {
   const [activeService, setActiveService] = useState<ServiceItem | null>(null);
   const services = SOHIT_AARYA_DATA.services;
@@ -57,16 +61,22 @@ export const WhatIDoSection: React.FC<WhatIDoSectionProps> = ({
             </h2>
           </div>
           <div className="text-xs font-mono text-neutral-400 uppercase tracking-widest">
-            8 SPECIALIZED ENGINEERING DISCIPLINES
+            9 SPECIALIZED SERVICES &amp; DISCIPLINES
           </div>
         </div>
 
-        {/* 8 Premium Service Cards Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+        {/* 9 Premium Service Cards Grid */}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {services.map((service) => (
             <div
               key={service.id}
-              onClick={() => setActiveService(service)}
+              onClick={() => {
+                if (service.id === 'ai-video-editing') {
+                  onOpenVideoEditing();
+                } else {
+                  setActiveService(service);
+                }
+              }}
               className="group p-6 rounded-3xl bg-[#111111] hover:bg-[#161616] border border-[#222222] hover:border-[#FF2638]/50 transition-all duration-300 flex flex-col justify-between cursor-pointer shadow-lg hover:shadow-2xl hover:shadow-[#FF2638]/10"
             >
               <div>
@@ -108,7 +118,7 @@ export const WhatIDoSection: React.FC<WhatIDoSectionProps> = ({
                 </div>
 
                 <div className="flex items-center justify-between text-xs font-bold text-[#FF2638] group-hover:text-white transition-colors">
-                  <span>View Details</span>
+                  <span>{service.id === 'ai-video-editing' ? 'Open Full Showcase' : 'View Details'}</span>
                   <ArrowUpRight className="w-4 h-4 transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
                 </div>
               </div>

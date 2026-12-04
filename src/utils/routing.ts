@@ -15,11 +15,20 @@ export const STATIC_VIEW_ALIASES: Record<string, string> = {
   integration: 'integration',
   embed: 'integration',
   'add-to-website': 'integration',
+  'video-editing': 'video-editing',
+  'video-editing-services': 'video-editing',
+  'hire-video-editor': 'video-editing',
+  books: 'books',
+  bookstore: 'books',
+  'pdf-store': 'books',
+  shop: 'books',
 };
 
 function canonicalStaticPath(view: string): string {
   if (view === 'tools') return '/';
   if (view === 'portfolio') return '/sohit-aarya';
+  if (view === 'video-editing') return '/video-editing';
+  if (view === 'books') return '/books';
   return `/${view}`;
 }
 
@@ -56,6 +65,7 @@ export function isStaticAssetPath(pathname: string): boolean {
 export interface RouteResolvers {
   findToolBySlug: (slug: string) => { slug: string } | undefined;
   hasCategory: (catId: string) => boolean;
+  findBookBySlug?: (slug: string) => { slug: string } | undefined;
 }
 
 export function resolveAppRoute(
@@ -71,7 +81,7 @@ export function resolveAppRoute(
     const parts = pathname.split('/').filter(Boolean).map(cleanRouteSegment);
     const first = parts[0] || '';
 
-    // Extra trailing segments after known routes -> 404 unless /category/:id or /tool/:slug
+    // Extra trailing segments after known routes -> 404 unless /category/:id, /tool/:slug, or /books/:slug
     if (first === 'category') {
       if (parts.length === 2 && parts[1] && resolvers.hasCategory(parts[1])) {
         return { view: 'category', param: parts[1], cleanPath: `/category/${parts[1]}`, is404: false };
@@ -89,6 +99,31 @@ export function resolveAppRoute(
       return { view: '404', param: parts.join('/'), cleanPath: pathname, is404: true };
     }
 
+    if (first === 'books' || first === 'book') {
+      if (parts.length === 1) {
+        return {
+          view: 'books',
+          param: undefined,
+          cleanPath: '/books',
+          is404: false,
+          shouldReplaceUrl: first === 'book',
+        };
+      }
+      if (parts.length === 2 && parts[1] && resolvers.findBookBySlug) {
+        const matchedBook = resolvers.findBookBySlug(parts[1]);
+        if (matchedBook) {
+          return {
+            view: 'books',
+            param: matchedBook.slug,
+            cleanPath: `/books/${matchedBook.slug}`,
+            is404: false,
+            shouldReplaceUrl: first === 'book',
+          };
+        }
+      }
+      return { view: '404', param: parts.join('/'), cleanPath: pathname, is404: true };
+    }
+
     if (parts.length === 1 && STATIC_VIEW_ALIASES[first]) {
       const effective = STATIC_VIEW_ALIASES[first];
       const canonical = canonicalStaticPath(effective);
@@ -97,7 +132,12 @@ export function resolveAppRoute(
         param: undefined,
         cleanPath: canonical,
         is404: false,
-        shouldReplaceUrl: first === 'portfolio',
+        shouldReplaceUrl:
+          first === 'portfolio' ||
+          first === 'hire-video-editor' ||
+          first === 'bookstore' ||
+          first === 'pdf-store' ||
+          first === 'shop',
       };
     }
 
@@ -159,6 +199,11 @@ export function resolveAppRoute(
     } else if (firstHash === 'category' && parts[1]) {
       if (resolvers.hasCategory(parts[1])) {
         return { view: 'category', param: parts[1], cleanPath: `/category/${parts[1]}`, is404: false, shouldReplaceUrl: true };
+      }
+    } else if (firstHash === 'books' && parts[1] && resolvers.findBookBySlug) {
+      const matchedBook = resolvers.findBookBySlug(parts[1]);
+      if (matchedBook) {
+        return { view: 'books', param: matchedBook.slug, cleanPath: `/books/${matchedBook.slug}`, is404: false, shouldReplaceUrl: true };
       }
     } else if (['about', 'services', 'tools-ecosystem', 'projects', 'progress', 'social', 'journey', 'contact', 'faq'].includes(firstHash)) {
       return { view: 'portfolio', param: undefined, cleanPath: '/sohit-aarya', is404: false, shouldReplaceUrl: true };

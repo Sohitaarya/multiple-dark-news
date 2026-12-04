@@ -13,7 +13,9 @@ import {
   Bookmark,
   Github,
   Send,
-  Zap
+  Zap,
+  Film,
+  BookOpen
 } from 'lucide-react';
 import { SOHIT_AARYA_DATA } from '../../data/sohitPortfolioData';
 
@@ -21,12 +23,16 @@ interface HeroSectionProps {
   onNavigateTools: () => void;
   onNavigateContact: () => void;
   onNavigateProjects: () => void;
+  onOpenVideoEditing: () => void;
+  onOpenBooksStore?: () => void;
 }
 
 export const HeroSection: React.FC<HeroSectionProps> = ({
   onNavigateTools,
   onNavigateContact,
-  onNavigateProjects
+  onNavigateProjects,
+  onOpenVideoEditing,
+  onOpenBooksStore
 }) => {
 
   return (
@@ -168,6 +174,24 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
               >
                 <span>VIEW MY WORK</span>
               </button>
+
+              <button
+                onClick={onOpenVideoEditing}
+                className="px-5 py-3.5 rounded-xl text-xs sm:text-sm font-bold uppercase tracking-wider text-white bg-[#171214] hover:bg-[#241619] border border-[#FF2638]/50 hover:border-[#FF2638] transition-all flex items-center gap-2 cursor-pointer active:scale-95"
+              >
+                <Film className="w-4 h-4 text-[#FF2638]" />
+                <span>VIDEO EDITING</span>
+              </button>
+
+              {onOpenBooksStore && (
+                <button
+                  onClick={onOpenBooksStore}
+                  className="px-5 py-3.5 rounded-xl text-xs sm:text-sm font-bold uppercase tracking-wider text-amber-200 hover:text-white bg-[#171510] hover:bg-[#241f14] border border-amber-500/40 hover:border-amber-400 transition-all flex items-center gap-2 cursor-pointer active:scale-95"
+                >
+                  <BookOpen className="w-4 h-4 text-amber-400" />
+                  <span>PDF BOOKS</span>
+                </button>
+              )}
 
               <button
                 onClick={onNavigateContact}

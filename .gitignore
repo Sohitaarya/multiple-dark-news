@@ -7,4 +7,7 @@ coverage/
 .env*
 !.env.example
 .wrangler/
-
+.playwright-cli/
+.data/
+*.tar.gz
+*.zip

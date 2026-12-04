@@ -15,11 +15,13 @@ import { SOHIT_AARYA_DATA, ProjectItem } from '../../data/sohitPortfolioData';
 interface ProjectsShowcaseSectionProps {
   onOpenTool: (slug: string) => void;
   onNavigateTools: () => void;
+  onOpenVideoEditing: () => void;
 }
 
 export const ProjectsShowcaseSection: React.FC<ProjectsShowcaseSectionProps> = ({
   onOpenTool,
-  onNavigateTools
+  onNavigateTools,
+  onOpenVideoEditing
 }) => {
   const projects = SOHIT_AARYA_DATA.projects;
 
@@ -99,7 +101,6 @@ export const ProjectsShowcaseSection: React.FC<ProjectsShowcaseSectionProps> = (
                               : 'bg-amber-950/80 text-amber-400 border border-amber-800'
                           }`}
                         >
-                          <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />
                           <span>{project.status.replace('_', ' ')}</span>
                         </span>
                         <span className="text-[10px] font-mono text-neutral-400">
@@ -168,6 +169,17 @@ export const ProjectsShowcaseSection: React.FC<ProjectsShowcaseSectionProps> = (
 
                     {/* Project Action Links */}
                     <div className="pt-2 flex flex-wrap items-center gap-3">
+                      {project.internalView === 'video-editing' && (
+                        <button
+                          type="button"
+                          onClick={onOpenVideoEditing}
+                          className="px-5 py-3 rounded-xl text-xs font-black uppercase tracking-wider text-white bg-gradient-to-r from-[#FF2638] to-[#cc0016] hover:from-[#ff3d4e] hover:to-[#e6001a] shadow-lg shadow-[#FF2638]/25 transition-all flex items-center gap-2 cursor-pointer"
+                        >
+                          <span>View Video Editing Services</span>
+                          <ArrowRight className="w-4 h-4" />
+                        </button>
+                      )}
+
                       {project.toolSlug && (
                         <button
                           onClick={() => onOpenTool(project.toolSlug!)}

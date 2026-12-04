@@ -14,12 +14,16 @@ interface PortfolioFooterProps {
   onNavigateTools: () => void;
   onNavigateAdmin: () => void;
   onNavigateCategory?: (category: string) => void;
+  onOpenVideoEditing?: () => void;
+  onOpenBooksStore?: () => void;
 }
 
 export const PortfolioFooter: React.FC<PortfolioFooterProps> = ({
   onNavigateTools,
   onNavigateAdmin,
-  onNavigateCategory
+  onNavigateCategory,
+  onOpenVideoEditing,
+  onOpenBooksStore
 }) => {
   const scrollToTop = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -117,6 +121,34 @@ export const PortfolioFooter: React.FC<PortfolioFooterProps> = ({
               Ecosystem &amp; Links
             </div>
             <ul className="space-y-1.5 text-neutral-400">
+              <li>
+                <a
+                  href="/video-editing"
+                  onClick={(e) => {
+                    if (onOpenVideoEditing) {
+                      e.preventDefault();
+                      onOpenVideoEditing();
+                    }
+                  }}
+                  className="hover:text-[#FF2638] transition-colors font-semibold text-neutral-200"
+                >
+                  Video Editing Services
+                </a>
+              </li>
+              <li>
+                <a
+                  href="/books"
+                  onClick={(e) => {
+                    if (onOpenBooksStore) {
+                      e.preventDefault();
+                      onOpenBooksStore();
+                    }
+                  }}
+                  className="hover:text-amber-400 transition-colors font-semibold text-amber-300"
+                >
+                  PDF Books Store
+                </a>
+              </li>
               <li>
                 <a
                   href="https://multipledarknews.com"

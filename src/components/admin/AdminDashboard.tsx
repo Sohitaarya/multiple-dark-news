@@ -46,6 +46,7 @@ import {
   DEFAULT_INITIAL_PASSWORD,
   AuthLogEntry
 } from '../../services/adminAuthService';
+import { BooksManagerTab, AutoSitemapPanel } from './BooksAndSitemapAdminTab';
 
 interface AdminDashboardProps {
   onNavigateHome?: () => void;
@@ -76,12 +77,63 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateHome }
   const [stats, setStats] = useState(getRegistryStats());
   const [searchQuery, setSearchQuery] = useState('');
   const [editingTool, setEditingTool] = useState<ToolDefinition | null>(null);
-  const [activeTab, setActiveTab] = useState<'tools' | 'seo-ping' | 'jobs' | 'storage' | 'health' | 'security'>('tools');
+  const [activeTab, setActiveTab] = useState<'tools' | 'books-store' | 'seo-ping' | 'jobs' | 'storage' | 'health' | 'security'>('tools');
   const [saveNotice, setSaveNotice] = useState(false);
   const [pingNotice, setPingNotice] = useState<string | null>(null);
   const [isPinging, setIsPinging] = useState(false);
-  const [pingTargetDomain, setPingTargetDomain] = useState('https://multipledarknews.com');
+  const [pingTargetDomain, setPingTargetDomain] = useState('https://tools.multipledarknews.com');
   const [pingLogs, setPingLogs] = useState<PingLogEntry[]>(getPingLogs());
+
+  // Server-side scrypt/HMAC Bearer token held strictly in React state memory (never stored in web storage)
+  const [serverToken, setServerToken] = useState<string | null>(null);
+  const [isServerAuthOpen, setIsServerAuthOpen] = useState(false);
+  const [serverAuthStatus, setServerAuthStatus] = useState<{ hasEnvPasskey: boolean; isClaimed: boolean } | null>(null);
+  const [serverPassInput, setServerPassInput] = useState('');
+  const [serverAuthError, setServerAuthError] = useState<string | null>(null);
+  const [serverAuthBusy, setServerAuthBusy] = useState(false);
+
+  const openServerSyncModal = async () => {
+    setServerAuthError(null);
+    setIsServerAuthOpen(true);
+    try {
+      const res = await fetch('/api/admin/auth/status');
+      if (res.ok) {
+        const d = (await res.json()) as { hasEnvPasskey?: boolean; isClaimed?: boolean };
+        setServerAuthStatus({
+          hasEnvPasskey: Boolean(d.hasEnvPasskey),
+          isClaimed: Boolean(d.isClaimed),
+        });
+      }
+    } catch {
+      setServerAuthError('Server backend offline (browser-local persistence remains active).');
+    }
+  };
+
+  const handleServerAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setServerAuthError(null);
+    setServerAuthBusy(true);
+    try {
+      const endpoint = serverAuthStatus?.isClaimed ? '/api/admin/auth/login' : '/api/admin/auth/claim';
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ passkey: serverPassInput }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { success?: boolean; token?: string; error?: string };
+      if (res.ok && data.success && data.token) {
+        setServerToken(data.token);
+        setServerPassInput('');
+        setIsServerAuthOpen(false);
+      } else {
+        setServerAuthError(data.error || 'Server verification failed.');
+      }
+    } catch {
+      setServerAuthError('Unable to reach backend server.');
+    } finally {
+      setServerAuthBusy(false);
+    }
+  };
 
   // Check default password state on mount & update lockout timer
   useEffect(() => {
@@ -467,7 +519,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateHome }
 
       {/* Tabs */}
       <div className="flex border-b border-slate-800 space-x-4 overflow-x-auto">
-        {(['tools', 'seo-ping', 'jobs', 'storage', 'health', 'security'] as const).map((tab) => (
+        {(['tools', 'books-store', 'seo-ping', 'jobs', 'storage', 'health', 'security'] as const).map((tab) => (
           <button
             key={tab}
             onClick={() => setActiveTab(tab)}
@@ -479,8 +531,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateHome }
           >
             {tab === 'tools'
               ? 'Central Tool Registry'
+              : tab === 'books-store'
+              ? 'PDF Books & Store'
               : tab === 'seo-ping'
-              ? 'Google & Bing Sitemaps Ping'
+              ? 'Auto-Sitemap & SEO Ping'
               : tab === 'jobs'
               ? 'Job Processing Queue'
               : tab === 'storage'
@@ -491,6 +545,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateHome }
           </button>
         ))}
       </div>
+
+      {/* Tab 1b: PDF Books & Seller Manager */}
+      {activeTab === 'books-store' && (
+        <BooksManagerTab serverToken={serverToken} onRequireServerToken={openServerSyncModal} />
+      )}
 
       {/* Tab 1: Central Tool Registry Manager */}
       {activeTab === 'tools' && (
@@ -578,9 +637,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateHome }
         </div>
       )}
 
-      {/* Tab 2: Google & Bing Sitemaps Ping */}
+      {/* Tab 2: Auto-Sitemap & Google & Bing Sitemaps Ping */}
       {activeTab === 'seo-ping' && (
         <div className="space-y-6">
+          <AutoSitemapPanel serverToken={serverToken} onRequireServerToken={openServerSyncModal} />
           <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
             <div>
               <h2 className="text-lg font-bold text-white flex items-center gap-2">
@@ -1125,6 +1185,52 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateHome }
                   Cancel
                 </button>
               </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {/* Server Bearer Sync Modal (First-Run Claim or Login) */}
+      {isServerAuthOpen && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-700 rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="w-5 h-5 text-emerald-400" />
+                <h3 className="font-bold text-white text-base">
+                  {serverAuthStatus?.isClaimed ? 'Verify Server Sync Passkey' : 'Claim First-Run Server Passkey'}
+                </h3>
+              </div>
+              <button onClick={() => setIsServerAuthOpen(false)} className="text-slate-400 hover:text-white cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-400 leading-relaxed">
+              {serverAuthStatus?.isClaimed
+                ? 'Enter your server admin passkey (or ADMIN_PASSKEY secret) to authorize live PDF uploads and sitemap sync.'
+                : 'Set a one-time server passkey (min 6 chars, hashed via scrypt on the server) to unlock persistent Express file uploads & sitemap APIs.'}
+            </p>
+            {serverAuthError && (
+              <div className="p-3 rounded-xl bg-rose-950/80 border border-rose-800 text-rose-300 text-xs">
+                {serverAuthError}
+              </div>
+            )}
+            <form onSubmit={handleServerAuthSubmit} className="space-y-3 text-xs">
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={serverPassInput}
+                onChange={(e) => setServerPassInput(e.target.value)}
+                placeholder="Enter server passkey (min 6 chars)..."
+                className="w-full p-2.5 bg-slate-950 border border-slate-800 rounded-xl text-white font-mono"
+              />
+              <button
+                type="submit"
+                disabled={serverAuthBusy}
+                className="w-full py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-xl cursor-pointer disabled:opacity-60"
+              >
+                {serverAuthBusy ? 'Verifying...' : serverAuthStatus?.isClaimed ? 'Authorize Session' : 'Claim & Authorize Server'}
+              </button>
             </form>
           </div>
         </div>

@@ -9,14 +9,15 @@ RewriteBase /
 RewriteCond %{HTTP:Authorization} .
 RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
 
-# Route sitemap.xml and robots.txt to physical files
-RewriteRule ^sitemap\.xml$ sitemap.xml [L]
-RewriteRule ^robots\.txt$ robots.txt [L]
+# Always proxy sitemap.xml and robots.txt dynamically via PHP -> Cloudflare Worker
+# Placed BEFORE -f so stale local files never block automatic updates
+RewriteRule ^sitemap\.xml$ sitemap.php [L]
+RewriteRule ^robots\.txt$ robots.php [L]
 
-# Keep existing physical files intact (except directory root which uses DirectoryIndex)
+# Keep other physical files intact (except directory root which uses DirectoryIndex)
 RewriteCond %{REQUEST_FILENAME} -f
 RewriteRule ^ - [L]
 
-# Route all clean tool, category, portfolio, and asset paths to index.php with HTTP 200 OK
+# Route all clean tool, category, portfolio, books, video editing, and API paths to index.php with HTTP 200 OK
 RewriteRule ^ index.php [L]
 </IfModule>

@@ -1,0 +1,529 @@
+/**
+ * MultipleDarkNews — Paid Digital PDF Books Catalog & Pure Business Logic
+ * Zero browser/DOM/binary image imports so Node server, Cloudflare Worker, and unit tests run cleanly.
+ */
+
+export type BookCategory =
+  | 'All'
+  | 'Web Development'
+  | 'Video Editing & Ads'
+  | 'SEO & Digital Growth'
+  | 'AI & Automation'
+  | 'Productivity & Study';
+
+export const BOOK_CATEGORIES: BookCategory[] = [
+  'All',
+  'Web Development',
+  'Video Editing & Ads',
+  'SEO & Digital Growth',
+  'AI & Automation',
+  'Productivity & Study',
+];
+
+export type BookCurrency = 'INR' | 'USD';
+
+export interface BookChapter {
+  title: string;
+  summary: string;
+  keyTakeaways: string[];
+  body: string;
+}
+
+export interface BookDefinition {
+  id: string;
+  slug: string;
+  title: string;
+  subtitle: string;
+  author: string;
+  category: Exclude<BookCategory, 'All'>;
+  language: string;
+  pages: number;
+  fileSizeLabel: string;
+  priceInr: number;
+  mrpInr?: number;
+  priceUsd: number;
+  mrpUsd?: number;
+  coverImage: string;
+  description: string;
+  highlights: string[];
+  sampleExcerpt: string;
+  chapters: BookChapter[];
+  isFeatured?: boolean;
+  published: boolean;
+  paymentLinkUrl?: string;
+  hasUploadedPdf?: boolean;
+  uploadedPdfFileName?: string;
+  updatedAt: string;
+}
+
+export interface SellerPaymentConfig {
+  payeeName: string;
+  upiId: string;
+  globalPaymentLink: string;
+  whatsappNumber: string;
+  supportEmail: string;
+  hasAccessCode?: boolean;
+}
+
+export type PaymentMethodKind = 'FREE' | 'UPI_UTR' | 'PAYMENT_LINK' | 'ACCESS_CODE';
+
+export interface BookOrderRecord {
+  orderId: string;
+  bookId: string;
+  bookSlug: string;
+  bookTitle: string;
+  buyerName: string;
+  buyerEmail: string;
+  paymentMethod: PaymentMethodKind;
+  referenceCode: string;
+  amountLabel: string;
+  createdAt: string;
+}
+
+export const COVER_PRESETS: Array<{ id: string; label: string; url: string }> = [
+  { id: 'web-tools', label: 'Obsidian Circuit (Tech & Code)', url: '/assets/books/web-tools-blueprint.jpg' },
+  { id: 'video-ads', label: 'Cinema Prism (Video & Ads)', url: '/assets/books/video-ads-playbook.jpg' },
+  { id: 'seo-edge', label: 'Emerald Grid (SEO & Growth)', url: '/assets/books/seo-edge-mastery.jpg' },
+  { id: 'starter', label: 'Ivory Swiss (Guides & Notes)', url: '/assets/books/creator-starter-guide.jpg' },
+];
+
+export const DEFAULT_SELLER_CONFIG: SellerPaymentConfig = {
+  payeeName: 'Sohit Aarya — MultipleDarkNews',
+  upiId: '',
+  globalPaymentLink: '',
+  whatsappNumber: '',
+  supportEmail: 'contact@multipledarknews.com',
+  hasAccessCode: false,
+};
+
+export const BUILTIN_BOOKS_CATALOG: BookDefinition[] = [
+  {
+    id: 'book-web-tools-blueprint',
+    slug: 'browser-tools-architecture-playbook',
+    title: 'Client-Side Web Tools & Full-Stack Edge Architecture',
+    subtitle: 'How to architect 300+ fast zero-upload utilities on React, Vite & Cloudflare Workers',
+    author: 'Sohit Aarya',
+    category: 'Web Development',
+    language: 'English',
+    pages: 64,
+    fileSizeLabel: 'PDF • 2.4 MB',
+    priceInr: 299,
+    mrpInr: 499,
+    priceUsd: 5,
+    mrpUsd: 9,
+    coverImage: '/assets/books/web-tools-blueprint.jpg',
+    description:
+      'A practical engineering manual documenting how modern client-side PDF, Image, Audio, and SEO utilities run directly inside browser memory with WebAssembly, Worker threads, and Cloudflare Edge SSR.',
+    highlights: [
+      'Modular pure-logic engine separation for zero-runtime regressions',
+      'Client-side pdf-lib, Canvas, and Web Audio processing blueprints',
+      'Clean-path routing, canonical SSR injection & dynamic sitemaps',
+      'SSRF-safe backend proxy design for SEO & RDAP APIs',
+    ],
+    sampleExcerpt:
+      'Chapter 1 explores why moving file processing into the visitor browser eliminates server bandwidth bills, guarantees privacy, and scales effortlessly across 300+ tool endpoints.',
+    isFeatured: true,
+    published: true,
+    updatedAt: '2026-12-01',
+    chapters: [
+      {
+        title: 'Chapter 1 — Zero-Upload Browser Processing Principles',
+        summary: 'Why local execution in Blob URLs, TypedArrays, and Canvas outperforms legacy cloud converters.',
+        keyTakeaways: [
+          'Process binary files in memory via FileReader, ArrayBuffer, and URL.createObjectURL.',
+          'Always revoke temporary object URLs after export to prevent browser memory leaks.',
+          'Separate UI shells from deterministic conversion modules so unit tests run in Node.',
+        ],
+        body: 'Modern browsers natively support Web Workers, OffscreenCanvas, Web Audio decoding, and WebAssembly engines. By structuring every utility around pure transform functions that accept Uint8Array or typed parameters and return validated results, a single codebase can power both desktop and mobile browsers without sending private documents to external storage.',
+      },
+      {
+        title: 'Chapter 2 — Multi-Tool Registry & Clean SEO Routing',
+        summary: 'Scaling 331+ single-page routes with accurate HTTP 200 vs 404 responses and SSR meta tags.',
+        keyTakeaways: [
+          'Keep one single shared route matcher imported by React, Express, and Cloudflare Worker.',
+          'Never serve index.html with HTTP 200 on missing images or unknown slugs.',
+          'Inject route-specific title, description, and canonical links before sending HTML.',
+        ],
+        body: 'Search crawlers penalize soft-404 pages and duplicate canonical tags. Defining a shared route resolver ensures client navigation via pushState matches server-rendered HTTP status codes and structured JSON-LD metadata on every single page.',
+      },
+      {
+        title: 'Chapter 3 — Edge Proxy Patterns & Auto-Updating Sitemaps',
+        summary: 'Serving dynamic XML sitemaps cleanly without manual server file edits.',
+        keyTakeaways: [
+          'Route /sitemap.xml to Worker/server generators ahead of static assets.',
+          'Configure Hostinger .htaccess and PHP proxy scripts so updates ship automatically.',
+          'Guard upstream fetch utilities with strict URL & private-IP allowlist validation.',
+        ],
+        body: 'Static sitemaps drift out of date the day you launch a new page. Generating XML entries directly from your live catalog and proxying custom-domain requests transparently guarantees crawlers discover every new tool, post, or product immediately.',
+      },
+      {
+        title: 'Chapter 4 — Security, Authentication & Digital Delivery Checklists',
+        summary: 'Practical launch checklists covering input validation, CORS boundaries, and release testing.',
+        keyTakeaways: [
+          'Restrict CORS origins strictly to verified production hostnames.',
+          'Validate every file type and payload size on both client and server.',
+          'Automate build, typecheck, unit tests, and mobile viewport checks before every deploy.',
+        ],
+        body: 'Before deploying to production, verify that every interactive route returns clean markup at 1440px desktop and 390px mobile viewports with zero horizontal overflow, clean contrast, and zero console errors.',
+      },
+    ],
+  },
+  {
+    id: 'book-video-ads-playbook',
+    slug: 'ai-video-editing-and-high-converting-ads',
+    title: 'AI Video Editing, Reels & High-Converting Ads Playbook',
+    subtitle: 'Storyboarding, pacing, hooks, AI b-roll workflows, and commercial ad structures',
+    author: 'Sohit Aarya',
+    category: 'Video Editing & Ads',
+    language: 'English + Hinglish Tips',
+    pages: 52,
+    fileSizeLabel: 'PDF • 1.9 MB',
+    priceInr: 199,
+    mrpInr: 399,
+    priceUsd: 4,
+    mrpUsd: 7,
+    coverImage: '/assets/books/video-ads-playbook.jpg',
+    description:
+      'Step-by-step production manual covering 3-second hook retention, speed ramping, sound design layering, AI-assisted storyboard drafting, and ready-to-use commercial ad script templates.',
+    highlights: [
+      '3-second visual + audio hook formulas for Reels & Shorts',
+      'Color grading & exposure balancing checklist for raw phone footage',
+      'AI scene prompting & voiceover pacing workflows',
+      '15s, 30s & 60s commercial ad breakdown templates',
+    ],
+    sampleExcerpt:
+      'Great video ads win or lose in the first 1.8 seconds. Learn how motion contrast, kinetic typography, and crisp SFX risers lock attention before viewers swipe away.',
+    isFeatured: true,
+    published: true,
+    updatedAt: '2026-12-01',
+    chapters: [
+      {
+        title: 'Chapter 1 — The 3-Second Hook & Retention Architecture',
+        summary: 'Structuring visual motion, pattern interrupts, and bold kinetic text from frame one.',
+        keyTakeaways: [
+          'Open with the end transformation or sharpest problem statement within 1.5 seconds.',
+          'Use subtle micro-cuts every 2.0–3.2 seconds to reset viewer curiosity.',
+          'Place readable high-contrast captions inside mobile safe zones away from UI icons.',
+        ],
+        body: 'Short-form feeds punish slow intros and fading titles. Pair an immediate visual action with a single bold headline and crisp whoosh/riser sound effect so viewers immediately grasp the payoff.',
+      },
+      {
+        title: 'Chapter 2 — Color Correction, Grading & Sound Design Polish',
+        summary: 'Turning flat smartphone footage into rich cinema-grade contrast and depth.',
+        keyTakeaways: [
+          'Balance exposure and white balance before applying creative LUT intensity.',
+          'Protect natural skin tones on vectorscope before pushing teal-orange or film contrast.',
+          'Layer ambience, dialogue EQ (-3dB ducking), and subtle low-end risers for impact.',
+        ],
+        body: 'Audio makes up half the perceived quality of any edit. Cleaning room noise, leveling spoken voice around -14 LUFS integrated, and timing risers to cut points makes even simple cuts feel studio-crafted.',
+      },
+      {
+        title: 'Chapter 3 — Commercial Video Ads for Brands & E-Commerce',
+        summary: 'Reusable 15-second and 30-second ad frameworks for products, food, apps, and local businesses.',
+        keyTakeaways: [
+          'Follow Hook -> Problem -> Product Proof -> Social/Feature Proof -> Clear CTA.',
+          'Match aspect ratios (9:16 Reels, 1:1 Feed, 16:9 YouTube) with dedicated text layouts.',
+          'Deliver raw cut, captioned variant, and thumbnail frame in one organized folder.',
+        ],
+        body: 'High-converting ads prioritize clarity over clutter. Keep product benefits visual, pair price/offer callouts with clean typography, and finish on a clean 2-second CTA card.',
+      },
+    ],
+  },
+  {
+    id: 'book-seo-edge-mastery',
+    slug: 'auto-sitemap-seo-and-cloudflare-growth',
+    title: 'Zero-to-Rank Technical SEO & Auto-Sitemap Systems',
+    subtitle: 'Canonical hygiene, Core Web Vitals, dynamic sitemaps, and indexation automation',
+    author: 'Sohit Aarya',
+    category: 'SEO & Digital Growth',
+    language: 'English',
+    pages: 48,
+    fileSizeLabel: 'PDF • 1.6 MB',
+    priceInr: 149,
+    mrpInr: 299,
+    priceUsd: 3,
+    mrpUsd: 6,
+    coverImage: '/assets/books/seo-edge-mastery.jpg',
+    description:
+      'Designed for indie builders and publishers running websites on Hostinger, Cloudflare Workers, or Node. Fix soft 404s, automate sitemap updates, and ship search-engine-ready Schema.org markup.',
+    highlights: [
+      'Dynamic sitemap.xml architecture requiring zero manual cPanel uploads',
+      'Eliminating soft-404 SPA bugs and duplicate meta tags',
+      'Schema.org JSON-LD blueprints for tools, services, and digital books',
+      'Search Console inspection & IndexNow workflow checklist',
+    ],
+    sampleExcerpt:
+      'Why static sitemap.xml files silently break growth—and how routing sitemap requests dynamically through your Worker or server proxy keeps Google synced forever.',
+    published: true,
+    updatedAt: '2026-12-01',
+    chapters: [
+      {
+        title: 'Chapter 1 — Fixing Soft-404s & Canonical Conflicts',
+        summary: 'Ensuring search bots receive genuine HTTP status codes and unique canonical headers.',
+        keyTakeaways: [
+          'Audit every route in curl/Search Console to confirm unknown URLs return real HTTP 404.',
+          'Rewrite <title>, meta description, and <link rel="canonical"> dynamically on the edge.',
+          'Include X-Robots-Tag: noindex, nofollow on private admin portals.',
+        ],
+        body: 'Single-page applications often return a generic index.html for every URL, confusing search crawlers with identical titles across hundreds of pages. Edge HTML injection solves this cleanly without heavy SSR frameworks.',
+      },
+      {
+        title: 'Chapter 2 — Automated Dynamic Sitemaps Across Hostinger & Cloudflare',
+        summary: 'Setting up auto-syncing PHP/Apache rewrite rules once and never editing XML by hand again.',
+        keyTakeaways: [
+          'Map sitemap.xml directly to a live upstream PHP/Worker endpoint ahead of static file checks.',
+          'Register new tools, articles, and products in a single source-of-truth catalog.',
+          'Use modest Cache-Control headers (300s) so updates propagate quickly to bots.',
+        ],
+        body: 'Once Hostinger .htaccess points ^sitemap.xml$ to sitemap.php fetching your live Worker XML, adding a book, article, or utility automatically includes it in search engine discovery.',
+      },
+      {
+        title: 'Chapter 3 — Structured Data & Search Console Submission',
+        summary: 'Practical JSON-LD schemas for web apps, books, FAQs, and creator profiles.',
+        keyTakeaways: [
+          'Combine WebApplication, Person, Book, and BreadcrumbList schemas cleanly.',
+          'Validate canonical domain consistency across www/non-www and subdomains.',
+          'Monitor coverage reports weekly for excluded or alternate canonical warnings.',
+        ],
+        body: 'Rich structured data clarifies page purpose directly to search crawlers, improving click-through presentation without stuffing spam keywords.',
+      },
+    ],
+  },
+  {
+    id: 'book-creator-starter-guide',
+    slug: 'digital-creator-productivity-starter-guide',
+    title: 'Digital Creator & Student Productivity Starter Guide (Free PDF)',
+    subtitle: 'Free sample edition: Study planners, AI prompts, and tool workflows to launch faster',
+    author: 'Sohit Aarya',
+    category: 'Productivity & Study',
+    language: 'English + Hindi Notes',
+    pages: 24,
+    fileSizeLabel: 'PDF • Free Edition',
+    priceInr: 0,
+    priceUsd: 0,
+    coverImage: '/assets/books/creator-starter-guide.jpg',
+    description:
+      'Download this complimentary multi-page PDF eBook instantly—test our PDF quality firsthand and learn practical daily time-blocking, prompt templates, and digital product launch checklists.',
+    highlights: [
+      '100% Free Instant Multi-Page PDF Download',
+      'Weekly deep-work & study block template',
+      '10 clean AI prompts for writing & planning',
+      'Digital product launch pre-flight checklist',
+    ],
+    sampleExcerpt:
+      'Focus beats hustle. Inside this compact starter PDF you get repeatable morning study blocks, distraction audits, and a straightforward 7-day launch checklist.',
+    published: true,
+    updatedAt: '2026-12-01',
+    chapters: [
+      {
+        title: 'Chapter 1 — The 90-Minute Deep Focus Block',
+        summary: 'Structuring distraction-free study and coding sessions that produce visible output daily.',
+        keyTakeaways: [
+          'Pick one measurable deliverable before starting your 90-minute timer.',
+          'Keep phone notifications off and capture random thoughts on a scratchpad.',
+          'Close every session by writing tomorrow’s first 5-minute action step.',
+        ],
+        body: 'Most wasted hours happen between switching tasks rather than inside hard work itself. Protecting just one 90-minute morning block compounds rapidly over 30 days.',
+      },
+      {
+        title: 'Chapter 2 — Clean Prompt Frameworks for Creators & Students',
+        summary: 'Reusable Role + Context + Constraints + Output Format prompting formulas.',
+        keyTakeaways: [
+          'Specify audience level, language tone, and exact output structure every time.',
+          'Ask for edge cases and counter-arguments when reviewing technical plans.',
+          'Always verify facts, figures, and citations before publishing.',
+        ],
+        body: 'Clear inputs yield clear outputs. Treat AI as a structured drafting partner rather than a magic button, keeping your own voice and judgment central.',
+      },
+    ],
+  },
+];
+
+export function sanitizeBookSlug(raw: string): string {
+  return String(raw || '')
+    .toLowerCase()
+    .trim()
+    .replace(/[\u200B-\u200D\u2060\uFEFF]/g, '')
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 90);
+}
+
+export function formatBookPrice(
+  book: Pick<BookDefinition, 'priceInr' | 'priceUsd' | 'mrpInr' | 'mrpUsd'>,
+  currency: BookCurrency
+): { current: string; original?: string; isFree: boolean } {
+  const isFree = Number(book.priceInr) <= 0 && Number(book.priceUsd) <= 0;
+  if (isFree) {
+    return { current: 'Free PDF', isFree: true };
+  }
+  if (currency === 'USD') {
+    const cur = `$${Number(book.priceUsd || Math.max(1, Math.round(book.priceInr / 80))).toFixed(0)}`;
+    const orig = book.mrpUsd && book.mrpUsd > book.priceUsd ? `$${book.mrpUsd}` : undefined;
+    return { current: cur, original: orig, isFree: false };
+  }
+  const cur = `₹${Number(book.priceInr || 0).toLocaleString('en-IN')}`;
+  const orig = book.mrpInr && book.mrpInr > book.priceInr ? `₹${book.mrpInr.toLocaleString('en-IN')}` : undefined;
+  return { current: cur, original: orig, isFree: false };
+}
+
+export interface BookFilterOptions {
+  query?: string;
+  category?: BookCategory;
+  priceFilter?: 'all' | 'free' | 'paid';
+  sort?: 'featured' | 'price-low' | 'price-high' | 'newest';
+  includeUnpublished?: boolean;
+}
+
+export function filterAndSortBooks(books: BookDefinition[], opts: BookFilterOptions = {}): BookDefinition[] {
+  const q = (opts.query || '').trim().toLowerCase();
+  const cat = opts.category || 'All';
+  const pf = opts.priceFilter || 'all';
+  const sort = opts.sort || 'featured';
+
+  const list = books.filter((b) => {
+    if (!opts.includeUnpublished && !b.published) return false;
+    if (cat !== 'All' && b.category !== cat) return false;
+    const isFree = b.priceInr <= 0 && b.priceUsd <= 0;
+    if (pf === 'free' && !isFree) return false;
+    if (pf === 'paid' && isFree) return false;
+    if (q) {
+      const hay = `${b.title} ${b.subtitle} ${b.author} ${b.category} ${b.description}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  return [...list].sort((a, b) => {
+    if (sort === 'price-low') return a.priceInr - b.priceInr;
+    if (sort === 'price-high') return b.priceInr - a.priceInr;
+    if (sort === 'newest') return (b.updatedAt || '').localeCompare(a.updatedAt || '');
+    const featDiff = (b.isFeatured ? 1 : 0) - (a.isFeatured ? 1 : 0);
+    if (featDiff !== 0) return featDiff;
+    return a.title.localeCompare(b.title);
+  });
+}
+
+export function getBookBySlugFromList(books: BookDefinition[], slug: string): BookDefinition | undefined {
+  const clean = sanitizeBookSlug(slug);
+  if (!clean) return undefined;
+  return books.find((b) => sanitizeBookSlug(b.slug) === clean || sanitizeBookSlug(b.id) === clean);
+}
+
+export function buildUpiPaymentUri(params: {
+  upiId: string;
+  payeeName: string;
+  amountInr: number;
+  note: string;
+}): string {
+  const pa = params.upiId.trim();
+  if (!pa) return '';
+  const pn = params.payeeName.trim() || 'MultipleDarkNews';
+  const am = Math.max(1, Number(params.amountInr) || 0).toFixed(2);
+  const tn = params.note.trim().slice(0, 60) || 'PDF Book Purchase';
+  const sp = new URLSearchParams({
+    pa,
+    pn,
+    am,
+    cu: 'INR',
+    tn,
+  });
+  return `upi://pay?${sp.toString()}`;
+}
+
+export function buildManualBookPurchaseMailto(
+  book: BookDefinition,
+  supportEmail: string,
+  currency: BookCurrency
+): string {
+  const price = formatBookPrice(book, currency).current;
+  const subject = encodeURIComponent(`PDF Book Purchase Request: ${book.title} (${price})`);
+  const body = encodeURIComponent(
+    `Hello ${book.author},\n\nI would like to purchase the full PDF edition of:\n• Book: ${book.title}\n• Price: ${price}\n• Link: https://tools.multipledarknews.com/books/${book.slug}\n\nPlease share the UPI / payment details and PDF delivery access.\n\nName: \nEmail for PDF delivery: `
+  );
+  return `mailto:${supportEmail || 'contact@multipledarknews.com'}?subject=${subject}&body=${body}`;
+}
+
+export function buildManualBookPurchaseWhatsappUrl(
+  book: BookDefinition,
+  whatsappNumber: string,
+  currency: BookCurrency
+): string {
+  const price = formatBookPrice(book, currency).current;
+  const msg = encodeURIComponent(
+    `Hi Sohit, I want to buy the PDF book "${book.title}" (${price}). Link: https://tools.multipledarknews.com/books/${book.slug}`
+  );
+  const digits = (whatsappNumber || '').replace(/[^0-9]/g, '');
+  if (digits.length >= 10) {
+    return `https://wa.me/${digits}?text=${msg}`;
+  }
+  return `https://wa.me/?text=${msg}`;
+}
+
+export function validateOrderVerification(input: {
+  buyerName?: string;
+  buyerEmail?: string;
+  paymentMethod?: PaymentMethodKind;
+  referenceCode?: string;
+}): { valid: boolean; errors: string[]; sanitized: { buyerName: string; buyerEmail: string; referenceCode: string } } {
+  const errors: string[] = [];
+  const buyerName = String(input.buyerName || '').trim();
+  const buyerEmail = String(input.buyerEmail || '').trim().toLowerCase();
+  const referenceCode = String(input.referenceCode || '').trim();
+  const method = input.paymentMethod || 'FREE';
+
+  if (method !== 'FREE') {
+    if (buyerName.length < 2) errors.push('Please enter your full name (at least 2 characters).');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(buyerEmail)) {
+      errors.push('Please enter a valid email address for your digital receipt.');
+    }
+    if (method === 'UPI_UTR' && !/^[A-Za-z0-9_-]{8,30}$/.test(referenceCode)) {
+      errors.push('Enter a valid 8–30 character UPI UTR / Transaction Reference ID.');
+    }
+    if (method === 'PAYMENT_LINK' && !/^[A-Za-z0-9_-]{6,40}$/.test(referenceCode)) {
+      errors.push('Enter your Payment / Order ID from the payment confirmation.');
+    }
+    if (method === 'ACCESS_CODE' && referenceCode.length < 4) {
+      errors.push('Please enter a valid Unlock / Access Code.');
+    }
+  }
+
+  return {
+    valid: errors.length === 0,
+    errors,
+    sanitized: { buyerName: buyerName || 'Reader', buyerEmail, referenceCode },
+  };
+}
+
+export function validateNewBookInput(input: Partial<BookDefinition>): {
+  valid: boolean;
+  errors: string[];
+  slug: string;
+} {
+  const errors: string[] = [];
+  const title = String(input.title || '').trim();
+  const slug = sanitizeBookSlug(input.slug || title);
+  const description = String(input.description || '').trim();
+
+  if (title.length < 3) errors.push('Book title must be at least 3 characters.');
+  if (slug.length < 3) errors.push('URL slug must be at least 3 characters (letters, numbers, hyphens).');
+  if (description.length < 15) errors.push('Book description must be at least 15 characters.');
+  if (Number(input.priceInr) < 0 || Number(input.priceUsd) < 0) {
+    errors.push('Prices cannot be negative (use 0 for Free PDF).');
+  }
+  if (Number(input.pages || 0) < 1) {
+    errors.push('Page count must be at least 1.');
+  }
+  if (input.paymentLinkUrl && input.paymentLinkUrl.trim() !== '') {
+    try {
+      const parsed = new URL(input.paymentLinkUrl.trim());
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        errors.push('Payment link URL must begin with https:// or http://.');
+      }
+    } catch {
+      errors.push('Payment link URL is not valid.');
+    }
+  }
+
+  return { valid: errors.length === 0, errors, slug };
+}

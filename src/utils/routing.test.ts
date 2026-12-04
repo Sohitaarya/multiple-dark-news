@@ -13,6 +13,7 @@ import {
   normalizeLangCode,
 } from './i18n';
 import { injectRouteSeoIntoHtml, resolveRouteSeoMeta } from './seoHtml';
+import { generateXmlSitemap } from '../services/sitemapGenerator';
 
 test('resolveRouteSeoMeta & injectRouteSeoIntoHtml produce unique canonicals for GSC indexing', () => {
   const sampleHtml = '<html><head><title>Default</title><meta name="description" content="Default" /><meta name="robots" content="index, follow" /><meta property="og:title" content="Default" /><meta property="og:description" content="Default" /><meta name="twitter:title" content="Default" /><meta name="twitter:description" content="Default" /><link rel="canonical" href="https://tools.multipledarknews.com" /></head></html>';
@@ -28,6 +29,16 @@ test('resolveRouteSeoMeta & injectRouteSeoIntoHtml produce unique canonicals for
   const sohit = resolveAppRoute('/sohit-aarya', '', '', resolvers);
   const sohitHtml = injectRouteSeoIntoHtml(sampleHtml, resolveRouteSeoMeta(sohit));
   assert.ok(sohitHtml.includes('<link rel="canonical" href="https://tools.multipledarknews.com/sohit-aarya" />'));
+
+  const videoEditing = resolveAppRoute('/video-editing', '', '', resolvers);
+  const videoMeta = resolveRouteSeoMeta(videoEditing);
+  const videoHtml = injectRouteSeoIntoHtml(sampleHtml, videoMeta);
+  assert.equal(videoMeta.title, 'Professional Video Editing Services | MultipleDarkNews');
+  assert.ok(videoHtml.includes('<link rel="canonical" href="https://tools.multipledarknews.com/video-editing" />'));
+  assert.ok(videoHtml.includes('<title>Professional Video Editing Services | MultipleDarkNews</title>'));
+
+  const xml = generateXmlSitemap('https://tools.multipledarknews.com');
+  assert.ok(xml.includes('<loc>https://tools.multipledarknews.com/video-editing</loc>'));
 
   const hiddenSitemap = resolveAppRoute('/sitemap', '', '', resolvers);
   const hiddenHtml = injectRouteSeoIntoHtml(sampleHtml, resolveRouteSeoMeta(hiddenSitemap));
@@ -53,6 +64,9 @@ test('resolveAppRoute accurately distinguishes valid routes vs hidden/404 routes
     '/study-timetable-maker',
     '/pdf-compressor',
     '/sohit-aarya',
+    '/video-editing',
+    '/video-editing-services',
+    '/hire-video-editor',
     '/admin',
     '/category/pdf',
     '/tool/pdf-compressor',
@@ -96,7 +110,7 @@ test('isStaticAssetPath detects asset URLs and rejects page routes', () => {
   assert.equal(isStaticAssetPath('/nonexistent-fake-route-123'), false);
 });
 
-test('CATEGORIES dynamically derives exact tool counts summing to ALL_TOOLS length (331)', () => {
+test('CATEGORIES dynamically derives exact tool counts summing to ALL_TOOLS length', () => {
   const sum = CATEGORIES.reduce((acc, c) => acc + c.toolCount, 0);
   assert.equal(sum, ALL_TOOLS.length);
   assert.ok(ALL_TOOLS.length >= 331);

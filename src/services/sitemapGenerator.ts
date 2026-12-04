@@ -1,10 +1,13 @@
 /**
  * MultipleDarkNews XML Sitemap & SEO Index Generator
- * Builds complete standard XML sitemaps for all 331+ tools and 12 categories
+ * Automatically builds complete standard XML sitemaps for all 331+ tools,
+ * 12 categories, portfolio, video editing showcase, paid PDF books, and dynamic custom posts/URLs.
  */
 
 import { ALL_TOOLS } from '../data/toolsRegistry';
 import { CATEGORIES } from '../data/categories';
+import { BUILTIN_BOOKS_CATALOG, BookDefinition, sanitizeBookSlug } from '../data/booksCatalogData';
+import { CustomSitemapItem, normalizeSitemapPath } from './dynamicSitemapStore';
 
 export interface SitemapEntry {
   loc: string;
@@ -15,14 +18,22 @@ export interface SitemapEntry {
   name: string;
 }
 
+export interface SitemapGenerationOptions {
+  books?: BookDefinition[];
+  customItems?: CustomSitemapItem[];
+}
+
 /**
- * Generate all Sitemap entries for the site
+ * Generate all Sitemap entries for the site (deduplicated by loc)
  */
-export function getSitemapEntries(domain = 'https://tools.multipledarknews.com'): SitemapEntry[] {
+export function getSitemapEntries(
+  domain = 'https://tools.multipledarknews.com',
+  options?: SitemapGenerationOptions
+): SitemapEntry[] {
   const cleanDomain = domain.replace(/\/+$/, '');
   const now = new Date().toISOString().split('T')[0];
 
-  const entries: SitemapEntry[] = [
+  const rawEntries: SitemapEntry[] = [
     // 1. Home
     {
       loc: `${cleanDomain}/`,
@@ -38,6 +49,22 @@ export function getSitemapEntries(domain = 'https://tools.multipledarknews.com')
       changefreq: 'daily',
       priority: '1.0',
       name: 'Sohit Aarya - Developer, Creator & 331 Tools Ecosystem',
+    },
+    // 2b. Professional Video Editing Services
+    {
+      loc: `${cleanDomain}/video-editing`,
+      lastmod: now,
+      changefreq: 'weekly',
+      priority: '0.95',
+      name: 'Professional Video Editing Services | MultipleDarkNews',
+    },
+    // 2c. Paid Digital PDF Books Store
+    {
+      loc: `${cleanDomain}/books`,
+      lastmod: now,
+      changefreq: 'daily',
+      priority: '0.95',
+      name: 'Digital PDF Books Store | MultipleDarkNews',
     },
     // 3. Audit & Governance
     {
@@ -70,9 +97,25 @@ export function getSitemapEntries(domain = 'https://tools.multipledarknews.com')
     },
   ];
 
-  // 3. All 12 Categories
+  // 4. Digital PDF Books (Merged Catalog)
+  const bookList = options?.books && options.books.length > 0 ? options.books : BUILTIN_BOOKS_CATALOG;
+  for (const book of bookList) {
+    if (!book.published) continue;
+    const slug = sanitizeBookSlug(book.slug || book.id);
+    if (!slug) continue;
+    rawEntries.push({
+      loc: `${cleanDomain}/books/${slug}`,
+      lastmod: book.updatedAt || now,
+      changefreq: 'weekly',
+      priority: book.isFeatured ? '0.92' : '0.88',
+      category: 'books',
+      name: `${book.title} (PDF Book)`,
+    });
+  }
+
+  // 5. All 12 Categories
   for (const cat of CATEGORIES) {
-    entries.push({
+    rawEntries.push({
       loc: `${cleanDomain}/category/${cat.id}`,
       lastmod: now,
       changefreq: 'daily',
@@ -82,10 +125,10 @@ export function getSitemapEntries(domain = 'https://tools.multipledarknews.com')
     });
   }
 
-  // 4. All 331+ Tools
+  // 6. All 331+ Tools
   for (const tool of ALL_TOOLS) {
     const priority = tool.isPopular || tool.isFeatured ? '0.9' : '0.8';
-    entries.push({
+    rawEntries.push({
       loc: `${cleanDomain}/${tool.slug}`,
       lastmod: now,
       changefreq: 'weekly',
@@ -95,14 +138,42 @@ export function getSitemapEntries(domain = 'https://tools.multipledarknews.com')
     });
   }
 
-  return entries;
+  // 7. Dynamically Registered Posts, Articles, Custom Tools & URLs
+  if (options?.customItems && Array.isArray(options.customItems)) {
+    for (const item of options.customItems) {
+      const p = normalizeSitemapPath(item.path);
+      if (!p || p === '/admin') continue;
+      rawEntries.push({
+        loc: `${cleanDomain}${p === '/' ? '' : p}`,
+        lastmod: item.lastmod || now,
+        changefreq: item.changefreq || 'weekly',
+        priority: item.priority || '0.85',
+        category: item.category || 'custom',
+        name: item.name || p,
+      });
+    }
+  }
+
+  // Deduplicate by exact <loc> preserving first occurrence priority
+  const seen = new Set<string>();
+  const deduped: SitemapEntry[] = [];
+  for (const entry of rawEntries) {
+    if (seen.has(entry.loc)) continue;
+    seen.add(entry.loc);
+    deduped.push(entry);
+  }
+
+  return deduped;
 }
 
 /**
  * Generate XML string conforming to sitemaps.org protocol
  */
-export function generateXmlSitemap(domain = 'https://tools.multipledarknews.com'): string {
-  const entries = getSitemapEntries(domain);
+export function generateXmlSitemap(
+  domain = 'https://tools.multipledarknews.com',
+  options?: SitemapGenerationOptions
+): string {
+  const entries = getSitemapEntries(domain, options);
 
   let xml = `<?xml version="1.0" encoding="UTF-8"?>\n`;
   xml += `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"\n`;

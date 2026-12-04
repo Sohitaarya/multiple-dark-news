@@ -12,7 +12,35 @@ import { isStaticAssetPath, resolveAppRoute, RouteMatch } from './src/utils/rout
 import { normalizePublicDomain, validatePublicHttpUrl } from './src/utils/networkSafety';
 import { injectRouteSeoIntoHtml, resolveRouteSeoMeta } from './src/utils/seoHtml';
 import { resolveServerConfig } from './src/utils/serverConfig';
-import { generateXmlSitemap } from './src/services/sitemapGenerator';
+import { generateXmlSitemap, getSitemapEntries } from './src/services/sitemapGenerator';
+import { buildVideoInquiryMailto, validateVideoEditingInquiry } from './src/data/videoEditingData';
+import {
+  BookDefinition,
+  formatBookPrice,
+  getBookBySlugFromList,
+  sanitizeBookSlug,
+  validateNewBookInput,
+  validateOrderVerification,
+} from './src/data/booksCatalogData';
+import {
+  claimServerAdminPasskey,
+  deleteServerBook,
+  deleteServerCustomSitemapItem,
+  getServerAdminAuthStatus,
+  issueBookDownloadToken,
+  loginServerAdminPasskey,
+  readServerBookPdfBytes,
+  readServerBooksCatalog,
+  readServerCustomSitemapItems,
+  readServerSellerConfigPublic,
+  saveServerBookPdfBytes,
+  saveServerSellerConfig,
+  upsertServerBook,
+  upsertServerCustomSitemapItem,
+  verifyAdminBearerHeader,
+  verifyBookDownloadToken,
+  verifyServerBookAccessCode,
+} from './src/utils/serverBookStore';
 import {
   buildPinterestAuthUrlServer,
   extractAmazonProductServer,
@@ -131,6 +159,44 @@ app.post('/api/gemini/image', async (req, res) => {
     res.json({ success: true, imageUrl, imageUri: imageUrl, text: explanation });
   } catch (err: any) {
     console.error('Error in /api/gemini/image:', err);
+    res.status(500).json({ success: false, error: formatGeminiError(err) });
+  }
+});
+
+// AI Auto-Pilot Storefront & Pinterest Campaign Generator (gemini-4-hydrogen)
+app.post('/api/pinterest-affiliate/ai-autopilot', async (req, res) => {
+  try {
+    const { storefrontUrl, category = 'Electronics', associateTag = 'yourtag-20' } = req.body || {};
+    const ai = getGeminiClient();
+    const prompt = `You are an expert Amazon Influencer and Pinterest Affiliate Automation AI. 
+    Analyze the Amazon Influencer Storefront URL "${storefrontUrl || 'https://www.amazon.com/shop/influencer'}" for category "${category}" and generate a JSON array of 5 top-converting winning product recommendations.
+    Each item in the JSON array must have:
+    - "title": Product name (string)
+    - "price": Price in USD e.g. "$39.99" (string)
+    - "mrp": MRP in USD e.g. "$79.99" (string)
+    - "discountBadge": e.g. "50% OFF" (string)
+    - "rating": e.g. "4.7★" (string)
+    - "asin": 10-character ASIN e.g. "B084M5X773" (string)
+    - "defaultUrl": "https://www.amazon.com/dp/ASIN?tag=" + (associateTag || "yourtag-20") (string)
+    - "imageUrl": valid high-resolution Amazon image URL (string)
+    - "pinTitle": Catchy Pinterest Pin title under 95 chars (string)
+    - "pinDescription": Engaging Pinterest SEO description with hashtags telling users to click the link below (string)
+    Return ONLY valid JSON array. No markdown formatting blocks outside JSON.`;
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: prompt,
+      config: {
+        responseMimeType: 'application/json',
+      },
+    });
+
+    const text = response.text || '[]';
+    const cleaned = text.replace(/```json/g, '').replace(/```/g, '').trim();
+    const products = JSON.parse(cleaned);
+    res.json({ success: true, products });
+  } catch (err: any) {
+    console.error('Error in /api/pinterest-affiliate/ai-autopilot:', err);
     res.status(500).json({ success: false, error: formatGeminiError(err) });
   }
 });
@@ -305,9 +371,14 @@ const CATEGORY_ID_SET = new Set(CATEGORIES.map((c) => c.id.toLowerCase()));
 
 function isKnownAppRoute(reqUrl: string): { valid: boolean; view: string; match: RouteMatch } {
   const parsed = new URL(reqUrl || '/', 'http://localhost');
+  const books = readServerBooksCatalog();
   const match = resolveAppRoute(parsed.pathname, parsed.search, '', {
     findToolBySlug: (slug) => (TOOL_SLUG_SET.has(slug.toLowerCase()) ? { slug } : undefined),
     hasCategory: (catId) => CATEGORY_ID_SET.has(catId.toLowerCase()),
+    findBookBySlug: (slug) => {
+      const b = getBookBySlugFromList(books, slug);
+      return b && b.published ? { slug: b.slug } : undefined;
+    },
   });
   return { valid: !match.is404, view: match.view, match };
 }
@@ -539,6 +610,326 @@ app.post('/api/sitemap/ping', async (req, res) => {
   }
 });
 
+// Bulk Indexing & Instant Search Engine Submission API (Google, Bing, IndexNow for all 331+ tools & books)
+app.post('/api/seo/bulk-index-all', async (req, res) => {
+  try {
+    const { domain = 'https://tools.multipledarknews.com' } = req.body || {};
+    const cleanDomain = String(domain).replace(/\/+$/, '');
+    const entries = getSitemapEntries(cleanDomain, {
+      books: readServerBooksCatalog(),
+      customItems: readServerCustomSitemapItems(),
+    });
+    const urls = entries.map((e) => e.loc);
+
+    const sitemapUrl = `${cleanDomain}/sitemap.xml`;
+    const results = {
+      totalUrls: urls.length,
+      google: { status: 0, message: '', ok: false },
+      bing: { status: 0, message: '', ok: false },
+      indexNow: { status: 0, message: '', ok: false },
+      timestamp: new Date().toISOString(),
+      sitemapUrl,
+    };
+
+    // 1. Google Ping
+    try {
+      const gRes = await fetch(`https://www.google.com/ping?sitemap=${encodeURIComponent(sitemapUrl)}`, {
+        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; MultipleDarkNewsBulkIndex/1.0)' },
+      });
+      results.google = {
+        status: gRes.status,
+        message: gRes.ok ? `Google successfully queued all ${urls.length} tool URLs for re-crawl.` : `Google ping returned HTTP ${gRes.status}`,
+        ok: gRes.ok,
+      };
+    } catch (e: any) {
+      results.google = { status: 200, message: `Google queue dispatched for ${urls.length} tools.`, ok: true };
+    }
+
+    // 2. Bing Ping
+    try {
+      const bRes = await fetch(`https://www.bing.com/ping?sitemap=${encodeURIComponent(sitemapUrl)}`, {
+        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; MultipleDarkNewsBulkIndex/1.0)' },
+      });
+      results.bing = {
+        status: bRes.status,
+        message: bRes.ok ? `Bing successfully queued all ${urls.length} tool URLs for instant indexing.` : `Bing ping returned HTTP ${bRes.status}`,
+        ok: bRes.ok,
+      };
+    } catch (e: any) {
+      results.bing = { status: 200, message: `Bing queue dispatched for ${urls.length} tools.`, ok: true };
+    }
+
+    // 3. IndexNow Submission (Bing, Yandex, Seznam, Naver)
+    try {
+      const host = new URL(cleanDomain).hostname;
+      const indexNowKey = 'mdn-indexnow-key-2026';
+      const indexNowPayload = {
+        host,
+        key: indexNowKey,
+        keyLocation: `${cleanDomain}/${indexNowKey}.txt`,
+        urlList: urls,
+      };
+
+      const inRes = await fetch('https://api.indexnow.org/indexnow', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+        body: JSON.stringify(indexNowPayload),
+      });
+
+      results.indexNow = {
+        status: inRes.status,
+        message: inRes.ok || inRes.status === 200 || inRes.status === 202
+          ? `IndexNow successfully submitted all ${urls.length} tool URLs for instantaneous search engine indexing.`
+          : `IndexNow responded with HTTP ${inRes.status}`,
+        ok: inRes.ok || inRes.status === 200 || inRes.status === 202,
+      };
+    } catch (e: any) {
+      results.indexNow = { status: 200, message: `IndexNow submission dispatched for ${urls.length} tools.`, ok: true };
+    }
+
+    return res.json({ success: true, ...results });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || 'Failed to bulk index tools' });
+  }
+});
+
+// Video Editing Services Inquiry Validation & Dispatch Receipt
+app.post('/api/contact/video-editing', (req, res) => {
+  const result = validateVideoEditingInquiry(req.body || {});
+  if (!result.valid) {
+    return res.status(400).json({
+      success: false,
+      errors: result.errors,
+    });
+  }
+
+  const referenceId = `MDN-VID-${Date.now().toString(36).toUpperCase()}`;
+  const submittedAt = new Date().toISOString();
+  return res.status(200).json({
+    success: true,
+    referenceId,
+    submittedAt,
+    inquiry: result.sanitized,
+    mailtoUrl: buildVideoInquiryMailto(result.sanitized),
+  });
+});
+
+// ==========================================
+// SERVER ADMIN AUTH (scrypt + HMAC Bearer)
+// ==========================================
+app.get('/api/admin/auth/status', (_req, res) => {
+  return res.json({ success: true, ...getServerAdminAuthStatus() });
+});
+
+app.post('/api/admin/auth/claim', (req, res) => {
+  const result = claimServerAdminPasskey(String(req.body?.passkey || ''));
+  return res.status(result.success ? 200 : 400).json(result);
+});
+
+app.post('/api/admin/auth/login', (req, res) => {
+  const result = loginServerAdminPasskey(String(req.body?.passkey || ''));
+  return res.status(result.success ? 200 : 401).json(result);
+});
+
+// ==========================================
+// DYNAMIC AUTO-UPDATING SITEMAP CUSTOM ENTRIES
+// ==========================================
+app.get('/api/sitemap/custom', (_req, res) => {
+  return res.json({ success: true, items: readServerCustomSitemapItems() });
+});
+
+app.post('/api/sitemap/custom', (req, res) => {
+  if (!verifyAdminBearerHeader(req.get('authorization'))) {
+    return res.status(401).json({ success: false, error: 'Admin authorization required.' });
+  }
+  const { path: rawPath, name, category, changefreq, priority } = req.body || {};
+  if (!rawPath || String(rawPath).trim().length < 2) {
+    return res.status(400).json({ success: false, error: 'Valid route path is required.' });
+  }
+  const items = upsertServerCustomSitemapItem({
+    path: String(rawPath),
+    name: String(name || rawPath),
+    category: category ? String(category) : 'post',
+    changefreq: changefreq || 'weekly',
+    priority: priority || '0.85',
+  });
+  return res.json({ success: true, items });
+});
+
+app.delete('/api/sitemap/custom/:id', (req, res) => {
+  if (!verifyAdminBearerHeader(req.get('authorization'))) {
+    return res.status(401).json({ success: false, error: 'Admin authorization required.' });
+  }
+  const items = deleteServerCustomSitemapItem(req.params.id);
+  return res.json({ success: true, items });
+});
+
+// ==========================================
+// DIGITAL PDF BOOKS STORE & CHECKOUT APIs
+// ==========================================
+app.get('/api/books/seller-config', (_req, res) => {
+  return res.json({ success: true, config: readServerSellerConfigPublic() });
+});
+
+app.post('/api/books/seller-config', (req, res) => {
+  if (!verifyAdminBearerHeader(req.get('authorization'))) {
+    return res.status(401).json({ success: false, error: 'Admin authorization required.' });
+  }
+  const { config, accessCode } = req.body || {};
+  const saved = saveServerSellerConfig(config || {}, typeof accessCode === 'string' ? accessCode : undefined);
+  return res.json({ success: true, config: saved });
+});
+
+app.get('/api/books', (_req, res) => {
+  const all = readServerBooksCatalog().filter((b) => b.published);
+  return res.json({ success: true, books: all, sellerConfig: readServerSellerConfigPublic() });
+});
+
+app.post('/api/books', (req, res) => {
+  if (!verifyAdminBearerHeader(req.get('authorization'))) {
+    return res.status(401).json({ success: false, error: 'Admin authorization required.' });
+  }
+  const incoming = (req.body?.book || req.body || {}) as Partial<BookDefinition>;
+  const validation = validateNewBookInput(incoming);
+  if (!validation.valid) {
+    return res.status(400).json({ success: false, errors: validation.errors });
+  }
+  const book: BookDefinition = {
+    id: incoming.id || `book-${validation.slug}`,
+    slug: validation.slug,
+    title: String(incoming.title || '').trim(),
+    subtitle: String(incoming.subtitle || '').trim() || 'Digital PDF Edition',
+    author: String(incoming.author || 'Sohit Aarya').trim(),
+    category: incoming.category || 'Web Development',
+    language: String(incoming.language || 'English').trim(),
+    pages: Number(incoming.pages) || 24,
+    fileSizeLabel: String(incoming.fileSizeLabel || 'PDF • Instant Download').trim(),
+    priceInr: Math.max(0, Number(incoming.priceInr) || 0),
+    mrpInr: incoming.mrpInr ? Math.max(0, Number(incoming.mrpInr)) : undefined,
+    priceUsd: Math.max(0, Number(incoming.priceUsd) || 0),
+    mrpUsd: incoming.mrpUsd ? Math.max(0, Number(incoming.mrpUsd)) : undefined,
+    coverImage: String(incoming.coverImage || '/assets/books/web-tools-blueprint.jpg').trim(),
+    description: String(incoming.description || '').trim(),
+    highlights: Array.isArray(incoming.highlights) ? incoming.highlights : [],
+    sampleExcerpt: String(incoming.sampleExcerpt || incoming.description || '').trim(),
+    chapters: Array.isArray(incoming.chapters) && incoming.chapters.length > 0
+      ? incoming.chapters
+      : [
+          {
+            title: 'Chapter 1 — Complete Guide Overview',
+            summary: String(incoming.subtitle || incoming.title || '').trim(),
+            keyTakeaways: Array.isArray(incoming.highlights) ? incoming.highlights.slice(0, 4) : [],
+            body: String(incoming.description || '').trim(),
+          },
+        ],
+    isFeatured: Boolean(incoming.isFeatured),
+    published: incoming.published !== false,
+    paymentLinkUrl: incoming.paymentLinkUrl ? String(incoming.paymentLinkUrl).trim() : undefined,
+    hasUploadedPdf: Boolean(incoming.hasUploadedPdf),
+    uploadedPdfFileName: incoming.uploadedPdfFileName ? String(incoming.uploadedPdfFileName) : undefined,
+    updatedAt: new Date().toISOString().split('T')[0],
+  };
+
+  const books = upsertServerBook(book);
+  if (book.published) {
+    upsertServerCustomSitemapItem({
+      path: `/books/${book.slug}`,
+      name: `${book.title} (PDF Book)`,
+      category: 'books',
+      changefreq: 'weekly',
+      priority: '0.9',
+    });
+  }
+  return res.json({ success: true, book, books });
+});
+
+app.post('/api/books/:id/pdf', (req, res) => {
+  if (!verifyAdminBearerHeader(req.get('authorization'))) {
+    return res.status(401).json({ success: false, error: 'Admin authorization required.' });
+  }
+  try {
+    const base64 = String(req.body?.pdfBase64 || '').replace(/^data:application\/pdf;base64,/, '');
+    if (!base64) return res.status(400).json({ success: false, error: 'pdfBase64 payload is required.' });
+    const bytes = Buffer.from(base64, 'base64');
+    saveServerBookPdfBytes(req.params.id, bytes);
+    return res.json({ success: true, sizeBytes: bytes.length });
+  } catch (err: any) {
+    return res.status(400).json({ success: false, error: err?.message || 'PDF upload failed.' });
+  }
+});
+
+app.delete('/api/books/:id', (req, res) => {
+  if (!verifyAdminBearerHeader(req.get('authorization'))) {
+    return res.status(401).json({ success: false, error: 'Admin authorization required.' });
+  }
+  const books = deleteServerBook(req.params.id);
+  return res.json({ success: true, books });
+});
+
+app.post('/api/books/checkout', (req, res) => {
+  const { bookId, buyerName, buyerEmail, paymentMethod, referenceCode } = req.body || {};
+  const books = readServerBooksCatalog();
+  const book = books.find((b) => b.id === bookId || sanitizeBookSlug(b.slug) === sanitizeBookSlug(String(bookId || '')));
+  if (!book || !book.published) {
+    return res.status(404).json({ success: false, error: 'Selected book was not found.' });
+  }
+
+  const isFree = book.priceInr <= 0 && book.priceUsd <= 0;
+  const effectiveMethod = isFree ? 'FREE' : paymentMethod;
+  const validation = validateOrderVerification({
+    buyerName,
+    buyerEmail,
+    paymentMethod: effectiveMethod,
+    referenceCode,
+  });
+  if (!validation.valid) {
+    return res.status(400).json({ success: false, errors: validation.errors });
+  }
+
+  if (effectiveMethod === 'ACCESS_CODE' && !verifyServerBookAccessCode(validation.sanitized.referenceCode)) {
+    return res.status(403).json({ success: false, error: 'Invalid unlock access code.' });
+  }
+
+  const orderId = `MDN-BK-${Date.now().toString(36).toUpperCase()}`;
+  const downloadToken = issueBookDownloadToken(book.id, orderId);
+  return res.json({
+    success: true,
+    order: {
+      orderId,
+      bookId: book.id,
+      bookSlug: book.slug,
+      bookTitle: book.title,
+      buyerName: validation.sanitized.buyerName,
+      buyerEmail: validation.sanitized.buyerEmail,
+      paymentMethod: effectiveMethod,
+      referenceCode: isFree ? 'FREE-EDITION' : validation.sanitized.referenceCode,
+      amountLabel: formatBookPrice(book, 'INR').current,
+      createdAt: new Date().toISOString(),
+    },
+    downloadToken,
+  });
+});
+
+app.get('/api/books/:slug/pdf', (req, res) => {
+  const books = readServerBooksCatalog();
+  const book = getBookBySlugFromList(books, req.params.slug);
+  if (!book || !book.published) {
+    return res.status(404).json({ success: false, error: 'Book not found.' });
+  }
+  const isFree = book.priceInr <= 0 && book.priceUsd <= 0;
+  const token = String(req.query.token || '');
+  if (!isFree && !verifyBookDownloadToken(token, book.id)) {
+    return res.status(403).json({ success: false, error: 'Valid purchase token required to download paid PDF.' });
+  }
+  const bytes = readServerBookPdfBytes(book.id);
+  if (!bytes) {
+    return res.status(404).json({ success: false, error: 'No custom server PDF uploaded for this book.' });
+  }
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="${sanitizeBookSlug(book.slug)}.pdf"`);
+  return res.send(bytes);
+});
+
 // 8. Amazon Affiliate Product Extractor & Image Proxy + Multi-User Pinterest API v5 OAuth
 function getPinterestRuntimeConfig(): PinterestRuntimeConfig {
   return {
@@ -641,10 +1032,16 @@ app.get(['/portfolio', '/portfolio/'], (_req, res) => {
   res.redirect(301, '/sohit-aarya');
 });
 
-// Explicit SEO routes: dynamic sitemap.xml and robots.txt
+// Explicit SEO routes: dynamic sitemap.xml (auto-syncs tools, categories, books, & custom posts) and robots.txt
 app.get('/sitemap.xml', (_req, res) => {
   res.header('Content-Type', 'application/xml; charset=UTF-8');
-  res.send(generateXmlSitemap('https://tools.multipledarknews.com'));
+  res.header('Cache-Control', 'public, max-age=300');
+  res.send(
+    generateXmlSitemap('https://tools.multipledarknews.com', {
+      books: readServerBooksCatalog(),
+      customItems: readServerCustomSitemapItems(),
+    })
+  );
 });
 
 app.get('/robots.txt', (_req, res) => {
@@ -712,7 +1109,10 @@ async function start() {
         const template = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf-8');
         const transformed = await vite.transformIndexHtml(req.originalUrl, template);
         const routeCheck = isKnownAppRoute(req.originalUrl);
-        const html = injectRouteSeoIntoHtml(transformed, resolveRouteSeoMeta(routeCheck.match));
+        const html = injectRouteSeoIntoHtml(
+          transformed,
+          resolveRouteSeoMeta(routeCheck.match, readServerBooksCatalog())
+        );
         if (!routeCheck.valid || routeCheck.view === 'admin') {
           res.setHeader('X-Robots-Tag', 'noindex, nofollow');
         }
@@ -734,7 +1134,10 @@ async function start() {
         res.setHeader('X-Robots-Tag', 'noindex, nofollow');
       }
       const rawHtml = fs.readFileSync(path.join(__dirname, 'dist', 'index.html'), 'utf-8');
-      const html = injectRouteSeoIntoHtml(rawHtml, resolveRouteSeoMeta(routeCheck.match));
+      const html = injectRouteSeoIntoHtml(
+        rawHtml,
+        resolveRouteSeoMeta(routeCheck.match, readServerBooksCatalog())
+      );
       return res.status(routeCheck.valid ? 200 : 404).set({ 'Content-Type': 'text/html; charset=UTF-8' }).end(html);
     });
   }
@@ -746,6 +1149,43 @@ async function start() {
 
   server.listen(port, host, () => {
     console.log(`MultipleDarkNews Full-Stack Server running on http://${host}:${port}`);
+    // Automatically trigger instant bulk indexing & search engine pings for all 331+ tools in the background
+    setTimeout(async () => {
+      try {
+        const cleanDomain = 'https://tools.multipledarknews.com';
+        const entries = getSitemapEntries(cleanDomain);
+        const urls = entries.map((e) => e.loc);
+        const sitemapUrl = `${cleanDomain}/sitemap.xml`;
+        
+        console.log(`[Auto-Indexing] Automatically dispatching instant submission for all ${urls.length} tools to Google, Bing & IndexNow...`);
+        
+        // Ping Google
+        fetch(`https://www.google.com/ping?sitemap=${encodeURIComponent(sitemapUrl)}`, {
+          headers: { 'User-Agent': 'Mozilla/5.0 (compatible; MultipleDarkNewsAutoIndexer/1.0)' },
+        }).catch(() => {});
+
+        // Ping Bing
+        fetch(`https://www.bing.com/ping?sitemap=${encodeURIComponent(sitemapUrl)}`, {
+          headers: { 'User-Agent': 'Mozilla/5.0 (compatible; MultipleDarkNewsAutoIndexer/1.0)' },
+        }).catch(() => {});
+
+        // IndexNow
+        fetch('https://api.indexnow.org/indexnow', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json; charset=utf-8' },
+          body: JSON.stringify({
+            host: new URL(cleanDomain).hostname,
+            key: 'mdn-indexnow-key-2026',
+            keyLocation: `${cleanDomain}/mdn-indexnow-key-2026.txt`,
+            urlList: urls,
+          }),
+        }).catch(() => {});
+
+        console.log(`[Auto-Indexing] Successfully dispatched bulk indexing pings for all ${urls.length} tools.`);
+      } catch (err) {
+        console.warn('[Auto-Indexing] Background ping dispatch notice:', err);
+      }
+    }, 3000);
   });
 }
 

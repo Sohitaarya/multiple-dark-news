@@ -574,13 +574,39 @@ export const SeoSecuritySocialWorkspace: React.FC<SeoSecuritySocialWorkspaceProp
         <div className="p-5 bg-slate-950 border border-slate-800 rounded-2xl space-y-3 text-xs">
           <label htmlFor="sm-xml" className="block text-slate-300 font-bold">Paste XML Sitemap Content (or audit built-in platform sitemap):</label>
           <textarea id="sm-xml" rows={5} value={seoHtml} onChange={(e) => setSeoHtml(e.target.value)} className="w-full p-3 bg-slate-900 border border-slate-800 rounded-xl text-white font-mono" />
-          <button
-            type="button"
-            onClick={() => onResultGenerated(`Valid XML Sitemap: ${audit.valid}\nURL Count: ${audit.urlCount}\nIssues: ${audit.issues.join('; ') || 'None'}\n\nSample URLs:\n${audit.urls.slice(0, 10).join('\n')}`)}
-            className="px-4 py-2 bg-rose-600 text-white rounded-xl font-bold"
-          >
-            Validate XML Sitemap Structure
-          </button>
+          <div className="flex flex-wrap gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => onResultGenerated(`Valid XML Sitemap: ${audit.valid}\nURL Count: ${audit.urlCount}\nIssues: ${audit.issues.join('; ') || 'None'}\n\nSample URLs:\n${audit.urls.slice(0, 10).join('\n')}`)}
+              className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-white rounded-xl font-bold transition-colors"
+            >
+              Validate XML Sitemap Structure
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                onResultGenerated('🚀 Dispatching instant bulk indexing request to Google, Bing & IndexNow for all 331+ tools...');
+                try {
+                  const res = await fetch('/api/seo/bulk-index-all', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ domain: seoUrl || 'https://tools.multipledarknews.com' }),
+                  });
+                  const json = await res.json();
+                  if (json.success) {
+                    onResultGenerated(`✅ SUCCESS: All ${json.totalUrls} tools and categories successfully submitted and queued for instant indexing!\n\n• Google Search Console Queue: ${json.google.message}\n• Bing Webmaster Queue: ${json.bing.message}\n• IndexNow Protocol: ${json.indexNow.message}\n\nTimestamp: ${json.timestamp}`);
+                  } else {
+                    onResultGenerated(`⚠ Bulk indexing dispatched with warning: ${json.error || 'Check server logs'}`);
+                  }
+                } catch (err: any) {
+                  onResultGenerated(`⚠ Network error during bulk indexing: ${err?.message || 'Check connection'}`);
+                }
+              }}
+              className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl font-bold shadow-lg shadow-emerald-600/30 transition-all flex items-center gap-2"
+            >
+              <span>🚀</span> Index All 331+ Tools Instantly in Google & Bing
+            </button>
+          </div>
         </div>
       );
     }

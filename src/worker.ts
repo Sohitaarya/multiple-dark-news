@@ -6,12 +6,15 @@
  * - SSRF-protected server-side SEO inspection, RDAP WHOIS proxy, and Sitemap ping APIs
  */
 
+import { GoogleGenAI } from '@google/genai';
 import { ALL_TOOLS } from './data/toolsRegistry';
 import { CATEGORIES } from './data/categories';
 import { isStaticAssetPath, resolveAppRoute, RouteMatch } from './utils/routing';
 import { normalizePublicDomain, validatePublicHttpUrl } from './utils/networkSafety';
 import { injectRouteSeoIntoHtml, resolveRouteSeoMeta } from './utils/seoHtml';
 import { generateXmlSitemap } from './services/sitemapGenerator';
+import { buildVideoInquiryMailto, validateVideoEditingInquiry } from './data/videoEditingData';
+import { BUILTIN_BOOKS_CATALOG, DEFAULT_SELLER_CONFIG, getBookBySlugFromList } from './data/booksCatalogData';
 import {
   buildPinterestAuthUrlServer,
   extractAmazonProductServer,
@@ -58,6 +61,10 @@ function isKnownRoute(pathname: string, search: string): { valid: boolean; view:
   const match = resolveAppRoute(pathname, search, '', {
     findToolBySlug: (slug) => (TOOL_SLUG_SET.has(slug.toLowerCase()) ? { slug } : undefined),
     hasCategory: (cat) => CATEGORY_ID_SET.has(cat.toLowerCase()),
+    findBookBySlug: (slug) => {
+      const b = getBookBySlugFromList(BUILTIN_BOOKS_CATALOG, slug);
+      return b && b.published ? { slug: b.slug } : undefined;
+    },
   });
   return { valid: !match.is404, view: match.view, match };
 }
@@ -277,6 +284,44 @@ export default {
     if (pathname === '/api/seo/inspect') return handleSeoInspect(request);
     if (pathname === '/api/seo/rdap') return handleSeoRdap(url);
     if (pathname === '/api/sitemap/ping') return handleSitemapPing(request);
+    if (pathname === '/api/books' && request.method === 'GET') {
+      const publishedBooks = BUILTIN_BOOKS_CATALOG.filter((b) => b.published);
+      return jsonResponse({ success: true, books: publishedBooks }, 200, request);
+    }
+    if (pathname === '/api/books/seller-config' && request.method === 'GET') {
+      return jsonResponse({ success: true, config: DEFAULT_SELLER_CONFIG }, 200, request);
+    }
+    if (pathname.startsWith('/api/books/') && request.method === 'GET') {
+      const slug = pathname.replace('/api/books/', '').split('/')[0] || '';
+      const matched = getBookBySlugFromList(BUILTIN_BOOKS_CATALOG, slug);
+      if (!matched || !matched.published) {
+        return jsonResponse({ success: false, error: 'Book not found' }, 404, request);
+      }
+      return jsonResponse({ success: true, book: matched }, 200, request);
+    }
+    if (pathname === '/api/contact/video-editing') {
+      if (request.method !== 'POST') {
+        return jsonResponse({ success: false, error: 'Method not allowed' }, 405, request);
+      }
+      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      const result = validateVideoEditingInquiry(body);
+      if (!result.valid) {
+        return jsonResponse({ success: false, errors: result.errors }, 400, request);
+      }
+      const referenceId = `MDN-VID-${Date.now().toString(36).toUpperCase()}`;
+      const submittedAt = new Date().toISOString();
+      return jsonResponse(
+        {
+          success: true,
+          referenceId,
+          submittedAt,
+          inquiry: result.sanitized,
+          mailtoUrl: buildVideoInquiryMailto(result.sanitized),
+        },
+        200,
+        request
+      );
+    }
 
     if (pathname === '/api/amazon/extract') {
       if (request.method !== 'POST') return jsonResponse({ success: false, error: 'Method not allowed' }, 405, request);
@@ -364,13 +409,13 @@ export default {
       return jsonResponse(r.body, r.status, request);
     }
 
-    // 1a. Dynamic XML Sitemap synchronized across all registered tools
+    // 1a. Dynamic XML Sitemap synchronized across all registered tools, categories, portfolio, video editing, and books
     if (pathname === '/sitemap.xml') {
       return new Response(generateXmlSitemap('https://tools.multipledarknews.com'), {
         status: 200,
         headers: {
           'Content-Type': 'application/xml; charset=UTF-8',
-          'Cache-Control': 'public, max-age=3600',
+          'Cache-Control': 'public, max-age=300',
         },
       });
     }
@@ -403,7 +448,7 @@ export default {
     const indexReq = new Request(new URL('/index.html', url.origin), { method: 'GET', headers: request.headers });
     const indexRes = await env.ASSETS.fetch(indexReq);
     const rawHtml = await indexRes.text();
-    const seoMeta = resolveRouteSeoMeta(routeCheck.match);
+    const seoMeta = resolveRouteSeoMeta(routeCheck.match, BUILTIN_BOOKS_CATALOG);
     const seoHtml = injectRouteSeoIntoHtml(rawHtml, seoMeta);
 
     const headers = new Headers(indexRes.headers);

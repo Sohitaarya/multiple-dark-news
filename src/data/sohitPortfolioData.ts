@@ -23,6 +23,7 @@ export interface ProjectItem {
   category: string;
   image: string;
   status: 'COMPLETED' | 'IN_PROGRESS' | 'BETA_ACTIVE';
+  internalView?: string;
   liveUrl?: string;
   githubUrl?: string;
   toolSlug?: string;
@@ -205,14 +206,44 @@ export const SOHIT_AARYA_DATA = {
       features: ['Three.js 3D WebGL scenes', 'Real-time audio oscilloscopes', 'Procedural generative art', 'Micro-interaction physics'],
       techStack: ['Three.js', 'WebGL', 'Web Audio API', 'Canvas 2D'],
       isVerifiedOffering: true
+    },
+    {
+      id: 'ai-video-editing',
+      number: '09',
+      title: 'Professional Video Editing Services',
+      category: 'Video & Commercial Production',
+      description: 'Client-focused cinematic video editing, color grading, Instagram Reels & YouTube Shorts, high-converting video advertisements, motion graphics, and AI-assisted production workflows.',
+      features: ['Cinematic cuts, color grading & sound design', 'High-converting 10s–60s video ads', 'Instagram Reels, Shorts & YouTube pacing', 'Click to open full service showcase & demos'],
+      techStack: ['Color Grading', 'Motion VFX', 'AI-Assisted', 'Audio Mix'],
+      isVerifiedOffering: true
     }
   ],
 
   // Section 04: My Projects
   projects: [
     {
-      id: 'mdn-tools',
+      id: 'video-editing-services-project',
       number: '01',
+      title: 'Professional Video Editing Services',
+      subtitle: 'Cinematic Visuals, High-Converting Video Ads & Complete Post-Production',
+      description: 'Professional video editing services by Sohit Aarya. We turn ordinary raw footage into extraordinary stories and high-converting video advertisements with color grading, motion graphics, audio mastering, and AI-assisted creative workflows.',
+      category: 'Video Editing Services',
+      image: '/assets/aistudio/file_000000004bac821190c12f577f201882_6ffa78a1.png',
+      status: 'COMPLETED',
+      internalView: 'video-editing',
+      liveUrl: '/video-editing',
+      year: '2026',
+      techStack: ['Color Grading', 'Motion Graphics & VFX', 'Audio Mastering', 'AI-Assisted Production'],
+      features: [
+        'Cinematic cuts, advanced color grading & speed ramping',
+        'Instagram Reels, YouTube Shorts & long-form creator editing',
+        'Before & after transformations plus 12 step-by-step editing demos',
+        '10s / 15s / 30s / 60s video ad production & direct quote requests'
+      ]
+    },
+    {
+      id: 'mdn-tools',
+      number: '02',
       title: 'MultipleDarkNews Tools Platform',
       subtitle: '331 In-Browser Online Tools Ecosystem',
       description: 'A flagship, production-ready online tools platform featuring 331 specialized client-side utilities across 12 distinct categories. Everything processes in local browser memory with zero file uploads, zero watermarks, and ₹0 server maintenance cost.',
@@ -233,7 +264,7 @@ export const SOHIT_AARYA_DATA = {
     },
     {
       id: 'mdn-portal',
-      number: '02',
+      number: '03',
       title: 'MultipleDarkNews.com',
       subtitle: 'Digital Publishing & Technology Ecosystem',
       description: 'Sohit Aarya’s premier digital news, technology analysis, and media ecosystem serving thousands of international readers with in-depth tech insights, software breakdowns, and tools.',
@@ -252,7 +283,7 @@ export const SOHIT_AARYA_DATA = {
     },
     {
       id: 'aarya-ai',
-      number: '03',
+      number: '04',
       title: 'Aarya AI Systems',
       subtitle: 'Browser-Native Intelligent Assistant & Speech Tools',
       description: 'A suite of client-side intelligent tools and conversational speech interfaces engineered to run without external API key quotas, featuring real-time mic transcription, voice synthesis, and local knowledge synthesis.',
@@ -272,7 +303,7 @@ export const SOHIT_AARYA_DATA = {
     },
     {
       id: 'examforge-ai',
-      number: '04',
+      number: '05',
       title: 'ExamForge AI',
       subtitle: 'Next-Generation Student Revision & Exam Preparation Engine',
       description: 'An upcoming automated study suite providing timetable generation, formula sheet creators, GPA calculation, exam countdowns, and topic flashcard builders tailored for competitive and academic examinations.',
@@ -292,7 +323,7 @@ export const SOHIT_AARYA_DATA = {
     },
     {
       id: 'flov-platform',
-      number: '05',
+      number: '06',
       title: 'Flov Ecosystem',
       subtitle: 'Next-Gen Massive 2,500 Online Tools Platform (In Progress)',
       description: 'An ambitious, next-generation web ecosystem currently under active development by Sohit Aarya, designed to scale the tools architecture to over 2,500 specialized online utilities with advanced modular client processing.',

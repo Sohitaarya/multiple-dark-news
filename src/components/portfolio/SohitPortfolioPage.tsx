@@ -20,13 +20,17 @@ interface SohitPortfolioPageProps {
   onOpenCategory: (categoryId: string) => void;
   onNavigateToolsSuite: () => void;
   onNavigateAdmin: () => void;
+  onOpenVideoEditing: () => void;
+  onOpenBooksStore?: () => void;
 }
 
 export const SohitPortfolioPage: React.FC<SohitPortfolioPageProps> = ({
   onOpenTool,
   onOpenCategory,
   onNavigateToolsSuite,
-  onNavigateAdmin
+  onNavigateAdmin,
+  onOpenVideoEditing,
+  onOpenBooksStore
 }) => {
   const [activeSection, setActiveSection] = useState<string>('hero');
 
@@ -82,6 +86,8 @@ export const SohitPortfolioPage: React.FC<SohitPortfolioPageProps> = ({
       {/* Sticky Top Navigation */}
       <PortfolioNavbar
         onNavigateTools={onNavigateToolsSuite}
+        onOpenVideoEditing={onOpenVideoEditing}
+        onOpenBooksStore={onOpenBooksStore}
         activeSection={activeSection}
       />
 
@@ -90,6 +96,8 @@ export const SohitPortfolioPage: React.FC<SohitPortfolioPageProps> = ({
         onNavigateTools={() => scrollTo('tools-ecosystem')}
         onNavigateContact={() => scrollTo('contact')}
         onNavigateProjects={() => scrollTo('projects')}
+        onOpenVideoEditing={onOpenVideoEditing}
+        onOpenBooksStore={onOpenBooksStore}
       />
 
       {/* Infinite Marquee Ribbon 1: High-Energy Crimson Banner */}
@@ -116,6 +124,7 @@ export const SohitPortfolioPage: React.FC<SohitPortfolioPageProps> = ({
       <ProjectsShowcaseSection
         onOpenTool={onOpenTool}
         onNavigateTools={onNavigateToolsSuite}
+        onOpenVideoEditing={onOpenVideoEditing}
       />
 
       {/* Infinite Marquee Ribbon 2: Dark Cybernetic Ticker */}
@@ -124,10 +133,11 @@ export const SohitPortfolioPage: React.FC<SohitPortfolioPageProps> = ({
       {/* Section 01: About Sohit Aarya (Cybernetic Radar Terminal) */}
       <AboutSection />
 
-      {/* Section 02: What I Do (8 Engineering Disciplines) */}
+      {/* Section 02: What I Do (9 Disciplines) */}
       <WhatIDoSection
         onNavigateTools={() => scrollTo('tools-ecosystem')}
         onNavigateContact={() => scrollTo('contact')}
+        onOpenVideoEditing={onOpenVideoEditing}
       />
 
       {/* Section 03: 331 Tools. One Digital Ecosystem (Clean Category Hub) */}
@@ -160,6 +170,8 @@ export const SohitPortfolioPage: React.FC<SohitPortfolioPageProps> = ({
         onNavigateTools={onNavigateToolsSuite}
         onNavigateAdmin={onNavigateAdmin}
         onNavigateCategory={onOpenCategory}
+        onOpenVideoEditing={onOpenVideoEditing}
+        onOpenBooksStore={onOpenBooksStore}
       />
     </div>
   );
