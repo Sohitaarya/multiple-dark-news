@@ -94,9 +94,9 @@ export const COVER_PRESETS: Array<{ id: string; label: string; url: string }> = 
 ];
 
 export const DEFAULT_SELLER_CONFIG: SellerPaymentConfig = {
-  payeeName: 'Sohit Kumar',
+  payeeName: 'MultipleDarkNews',
   upiId: '9006404406-efed@ibl',
-  upiQrImageUrl: '/assets/aistudio/AccountQRCodeBank_Of_Baroda_-_3120_DARK_THEME_7257714a.png',
+  upiQrImageUrl: '/assets/books/upi-qr-clean.png',
   globalPaymentLink: '',
   whatsappNumber: '',
   supportEmail: 'contact@multipledarknews.com',
@@ -250,6 +250,215 @@ export const BUILTIN_BOOKS_CATALOG: BookDefinition[] = [
           'Cultivate steady clarity wherever performance matters.',
         ],
         body: 'Brings the entire philosophy together for students, creators, leaders, and professionals seeking calm execution in every arena beyond athletics.',
+      },
+    ],
+  },
+  {
+    id: 'book-the-back-of-the-napkin',
+    slug: 'the-back-of-the-napkin-pdf',
+    title: 'The Back of the Napkin (Expanded Edition): Solving Problems and Selling Ideas with Pictures',
+    subtitle: 'Solve complex problems visually using the 4-Step Process, 6 W’s, SQVID, and <6><6> frameworks — by Dan Roam',
+    author: 'Dan Roam',
+    category: 'Productivity & Study',
+    language: 'English',
+    pages: 327,
+    fileSizeLabel: 'PDF • 8.9 MB (327 Pages)',
+    priceInr: 49,
+    mrpInr: 399,
+    priceUsd: 1,
+    mrpUsd: 8,
+    isbn: '978-1-59184-306-1',
+    coverImage: '/assets/books/the-back-of-the-napkin.jpg',
+    sourcePdfUrl: '/assets/aistudio/The_Back_of_the_Napkin__Solving_Problems_and_Selling_Ideas_with_Pictures__Expanded_Edition__-_PDF_Room_81027776.pdf',
+    hasUploadedPdf: true,
+    uploadedPdfFileName: 'The Back of the Napkin (Expanded Edition) - Dan Roam.pdf',
+    seoTitle: 'The Back of the Napkin PDF Download (₹49) | Dan Roam Expanded Edition',
+    seoDescription:
+      'Download The Back of the Napkin (Expanded Edition) PDF (327 pages, ₹49) by Dan Roam. Learn Solving Problems and Selling Ideas with Pictures, SQVID, 6 W’s, and the Visual Thinking MBA.',
+    keywords: [
+      'the back of the napkin pdf',
+      'the back of the napkin expanded edition pdf',
+      'dan roam the back of the napkin book',
+      'solving problems and selling ideas with pictures pdf',
+      'sqvid visual thinking framework',
+      'visual thinking mba dan roam pdf',
+      'business visual problem solving ebook',
+      'back of the napkin pdf download 49',
+    ],
+    description:
+      'Get the complete 327-page Expanded Edition digital PDF of The Back of the Napkin: Solving Problems and Selling Ideas with Pictures by Dan Roam (Portfolio / Penguin Group, ISBN 978-1-59184-306-1). Learn how anyone can clarify messy business, product, and creative challenges on a simple napkin using the 4-Step Visual Thinking Process (Look, See, Imagine, Show), the Six Ways of Seeing (Who/What, How Much, Where, When, How, Why), the SQVID imagination lens, the <6><6> Codex, and the full Visual Thinking MBA case study.',
+    highlights: [
+      'Complete 327-page Expanded Edition digital PDF (₹49 instant download after confirmation)',
+      'Master the 4 Steps of Visual Thinking: Look, See, Imagine, and Show without artistic talent',
+      'Learn the Six Ways of Seeing (Portraits, Charts, Maps, Timelines, Flowcharts, Multi-Variable Plots)',
+      'Apply the SQVID & <6><6> Rule toolkit across strategy, sales pitches, and team alignment',
+      'Includes Foreword ("One Day on the MTA"), SAX Inc. Visual Thinking MBA, all 16 chapters & Appendices A–C',
+    ],
+    sampleExcerpt:
+      'There is no more powerful way to prove that we know something well than to draw a simple picture of it. With just a pen, a napkin, and four repeatable steps—Look, See, Imagine, Show—any problem becomes clearer to solve and easier to sell.',
+    isFeatured: true,
+    published: true,
+    updatedAt: '2026-12-04',
+    chapters: [
+      {
+        title: 'Chapter 1 — A Whole New Way of Looking at Business',
+        summary: 'Foreword ("One Day on the MTA") & why simple hand-drawn pictures solve tough problems faster than spreadsheets alone.',
+        keyTakeaways: [
+          'Drawing clarifies what you actually know—and exposes missing links immediately.',
+          'You do not need artistic skill; clear sticks, circles, boxes, and arrows carry business insight.',
+          'Visual thinking engages both analytical and spatial cognition at once.',
+        ],
+        body: 'Opens with Dan Roam’s MTA whiteboard story and introduces why business, strategy, and communication thrive when translated from dense walls of text into simple napkin sketches.',
+      },
+      {
+        title: 'Chapter 2 — Which Problems, Which Pictures, and Who Is "We"?',
+        summary: 'Identifying the three types of visual thinkers (Black Pen, Yellow Highlighter, Red Pen) and matching sketches to problems.',
+        keyTakeaways: [
+          'Every person naturally leans toward one visual thinking style: builder, highlighter, or connector.',
+          'Big, vague challenges shrink fast once broken into concrete visual questions.',
+          'Shared drawings get diverse teams aligned around the same mental model.',
+        ],
+        body: 'Classifies the challenges teams encounter and helps readers recognize their personal visual thinking personality so everyone in a meeting can contribute.',
+      },
+      {
+        title: 'Chapter 3 — A Gamble We Can’t Lose: The Four Steps of Visual Thinking',
+        summary: 'Introducing the core 4-step visual thinking engine: Look, See, Imagine, and Show.',
+        keyTakeaways: [
+          'Look means collecting raw visual inputs and surveying the complete situation.',
+          'See means filtering patterns and selecting what truly matters.',
+          'Imagine and Show turn insight into new combinations and audience-ready pictures.',
+        ],
+        body: 'Lays out the timeless Look -> See -> Imagine -> Show progression that transforms scattered facts into persuasive clarity.',
+      },
+      {
+        title: 'Chapter 4 — No Thanks, Just Looking',
+        summary: 'Mastering the four rules of "Looking" clearly without premature assumptions.',
+        keyTakeaways: [
+          'Collect as much raw visual evidence as possible before jumping to conclusions.',
+          'Lay inputs out side by side where differences become obvious.',
+          'Identify basic coordinates and orientation so nothing essential stays hidden.',
+        ],
+        body: 'Details practical techniques for active observation—collecting inputs openly, organizing workspace visuals, and establishing clean perspective.',
+      },
+      {
+        title: 'Chapter 5 — The Six Ways of Seeing',
+        summary: 'Connecting every human observation to the Six W’s: Who/What, How Much, Where, When, How, and Why.',
+        keyTakeaways: [
+          'Every problem reduces cleanly to six fundamental question families.',
+          'Who/What & How Much explore objects and quantities; Where & When track space and time.',
+          'How & Why reveal cause-and-effect dynamics and overarching strategic insights.',
+        ],
+        body: 'Shows how matching raw information to the Six Ways of Seeing prevents information overload and directs attention to the exact visual format needed.',
+      },
+      {
+        title: 'Chapter 6 — The SQVID: A Practical Lesson in Applied Imagination',
+        summary: 'Using the 5-axis SQVID toggle (Simple/Elaborate, Quality/Quantity, Vision/Execution, Individual/Comparison, Change/Status Quo).',
+        keyTakeaways: [
+          'SQVID gives you ten distinct ways to re-imagine any single problem or pitch.',
+          'Toggle between big-picture vision and detailed execution depending on who is listening.',
+          'Simple adjustments along SQVID turn dry data into a compelling story.',
+        ],
+        body: 'Demonstrates Dan Roam’s signature SQVID framework, showing step by step how shifting each slider unlocks fresh insights and persuasive framing.',
+      },
+      {
+        title: 'Chapter 7 — Frameworks for Showing: The <6><6> Rule & Visual Thinking Codex',
+        summary: 'Mapping the 6 W’s to 6 core picture types: Portrait, Chart, Map, Timeline, Flowchart, and Multi-Variable Plot.',
+        keyTakeaways: [
+          'Who/What -> Portrait; How Much -> Chart; Where -> Map.',
+          'When -> Timeline; How -> Flowchart; Why -> Multi-Variable Plot.',
+          'Use the Visual Thinking Codex to pick the exact right chart on the first try.',
+        ],
+        body: 'Unifies Part II into one memorable <6><6> decision rule—eliminating guesswork whenever you need to turn an idea into the clearest possible drawing.',
+      },
+      {
+        title: 'Chapter 8 — Showing and the Visual Thinking MBA',
+        summary: 'Launching Part III: Putting the entire visual toolkit to work on real business turnaround challenges (SAX Inc. case study).',
+        keyTakeaways: [
+          'Real corporate problems rarely require complicated software—clarity wins first.',
+          'Follow one company’s realistic crisis across customer, revenue, location, timing, and operations.',
+          'See how each of the six core picture frameworks solves a distinct leadership problem.',
+        ],
+        body: 'Sets up the hands-on Visual Thinking MBA through the SAX Inc. case study, proving how napkin sketches outperform bloated slide decks.',
+      },
+      {
+        title: 'Chapter 9 — Who Are Our Customers? (Portraits)',
+        summary: 'Using simple portraits to clarify buyers, stakeholders, roles, and relationships.',
+        keyTakeaways: [
+          'Draw key actors as simple faces or labeled shapes rather than abstract demographics.',
+          'Map who influences whom inside a buying committee or user journey.',
+          'Portraits make customer pain points concrete and memorable.',
+        ],
+        body: 'Shows how Portraits answer "Who and What?"—aligning product, marketing, and leadership teams around real human users.',
+      },
+      {
+        title: 'Chapter 10 — How Many Are Buying? (Charts)',
+        summary: 'Visualizing numbers, unit economics, market shares, and volume shifts cleanly with simple charts.',
+        keyTakeaways: [
+          'Bar charts, pie slices, and comparisons reveal magnitude gaps instantaneously.',
+          'Focus each chart on one decisive numerical relationship.',
+          'Use quantity comparisons to spot pricing leaks and top-performing segments.',
+        ],
+        body: 'Explains how straightforward hand-drawn quantitative charts communicate financial reality in seconds without spreadsheet fatigue.',
+      },
+      {
+        title: 'Chapter 11 — Where Is Our Business? (Maps)',
+        summary: 'Drawing Venn diagrams, overlap maps, positioning matrices, and geographic layouts.',
+        keyTakeaways: [
+          'Maps go beyond geography—Conceptual Maps show overlap, territories, and competitive gaps.',
+          'Plot relationships spatially to spot crowded zones vs. open opportunities.',
+          'Visual positioning makes market strategy self-evident.',
+        ],
+        body: 'Teaches how Map frameworks uncover relationships, overlaps, and strategic white space across markets and teams.',
+      },
+      {
+        title: 'Chapter 12 — When Can We Fix Things? (Timelines & Time Series)',
+        summary: 'Structuring roadmaps, milestones, sequences, and seasonal patterns along clear timelines.',
+        keyTakeaways: [
+          'Place events, dependencies, and deadlines along one clear horizontal or vertical axis.',
+          'Separate "when things happened" (trend lines) from "when we act next" (project timelines).',
+          'Timelines expose bottlenecks and unrealistic schedules early.',
+        ],
+        body: 'Guides teams in building actionable timelines that connect past performance directly to realistic execution schedules.',
+      },
+      {
+        title: 'Chapter 13 — How Can We Improve Our Business? (Flowcharts)',
+        summary: 'Tracing cause-and-effect chains, operational workflows, funnels, and feedback loops.',
+        keyTakeaways: [
+          'Flowcharts reveal broken handoffs, wasted steps, and leverage points in any system.',
+          'Sketch how value, money, or work actually moves from step A to step Z.',
+          'Once a system is visible, process fixes become obvious.',
+        ],
+        body: 'Walks through cause-and-effect flowcharts to diagnose bottlenecks across sales funnels, manufacturing, and digital workflows.',
+      },
+      {
+        title: 'Chapter 14 — Why Should We Even Bother? (Multiple-Variable Plots)',
+        summary: 'Combining multiple dimensions on one synthesis plot to answer strategic "Why?" questions.',
+        keyTakeaways: [
+          'Multi-variable plots layer Who, How Much, Where, When, and How to expose underlying truths.',
+          'Compare trade-offs clearly along X/Y axes plus bubble size or color cues.',
+          'Strategic conviction emerges when patterns align visibly across variables.',
+        ],
+        body: 'Wraps up the Visual Thinking MBA by showing how executives synthesize complex data into one compelling decision plot.',
+      },
+      {
+        title: 'Chapter 15 — Everything I Know About Business I Learned in Show-and-Tell',
+        summary: 'Part IV (Selling Ideas): Presenting drawings in live pitches, meetings, and executive rooms so audiences remember and act.',
+        keyTakeaways: [
+          'Draw live or reveal visuals step by step so your audience builds understanding with you.',
+          'Pair a simple drawing with a crisp verbal story—never read crowded bullet slides.',
+          'Invite listeners to point at and modify the napkin to build shared ownership.',
+        ],
+        body: 'Transforms presentation anxiety into high-engagement storytelling using simple live Show-and-Tell habits.',
+      },
+      {
+        title: 'Chapter 16 — Drawing Conclusions & The 3-4-5-6 Swiss Army Knife Toolkit + Appendices A–C',
+        summary: 'Uniting the 3 Built-In Tools, 4 Steps, 5 SQVID Questions, 6 Ways of Seeing, Ten (and a Half) Commandments & Visual Science Appendices.',
+        keyTakeaways: [
+          'Keep the 3-4-5-6 Swiss Army Knife formula ready before any brainstorm or pitch.',
+          'Apply Appendix A ("The Ten and a Half Commandments") whenever you feel intimidated to draw.',
+          'Explore Appendices B & C for visual perception science, recommended reading, and practice drills.',
+        ],
+        body: 'Closes the Expanded Edition by distilling the full book into the portable 3-4-5-6 Swiss Army Knife pocket toolkit along with Appendices A, B, and C for lifelong visual problem solving.',
       },
     ],
   },
@@ -607,7 +816,7 @@ export function buildManualBookPurchaseWhatsappUrl(
 ): string {
   const price = formatBookPrice(book, currency).current;
   const msg = encodeURIComponent(
-    `Hi Sohit, I want to buy the PDF book "${book.title}" (${price}). Link: https://tools.multipledarknews.com/books/${book.slug}`
+    `Hi, I want to buy the PDF book "${book.title}" (${price}). Link: https://tools.multipledarknews.com/books/${book.slug}`
   );
   const digits = (whatsappNumber || '').replace(/[^0-9]/g, '');
   if (digits.length >= 10) {

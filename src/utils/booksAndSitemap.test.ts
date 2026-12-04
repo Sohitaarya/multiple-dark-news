@@ -18,10 +18,8 @@ import { generateBookPdfBytes } from './pdfBookGenerator';
 test('booksCatalogData formats prices, builds UPI URIs, and filters cleanly', () => {
   assert.ok(BUILTIN_BOOKS_CATALOG.length >= 4);
   assert.equal(DEFAULT_SELLER_CONFIG.upiId, '9006404406-efed@ibl');
-  assert.equal(
-    DEFAULT_SELLER_CONFIG.upiQrImageUrl,
-    '/assets/aistudio/AccountQRCodeBank_Of_Baroda_-_3120_DARK_THEME_7257714a.png'
-  );
+  assert.equal(DEFAULT_SELLER_CONFIG.payeeName, 'MultipleDarkNews');
+  assert.equal(DEFAULT_SELLER_CONFIG.upiQrImageUrl, '/assets/books/upi-qr-clean.png');
   const freeBook = BUILTIN_BOOKS_CATALOG.find((b) => b.priceInr === 0);
   assert.ok(freeBook, 'Should include at least one Free PDF book');
   assert.equal(formatBookPrice(freeBook!, 'INR').isFree, true);
@@ -39,6 +37,8 @@ test('booksCatalogData formats prices, builds UPI URIs, and filters cleanly', ()
   });
   assert.ok(uri.startsWith('upi://pay?'));
   assert.ok(uri.includes('pa=9006404406-efed%40ibl'));
+  assert.ok(uri.includes('pn=MultipleDarkNews'));
+  assert.ok(!uri.includes('Sohit'));
   assert.ok(uri.includes('am=49.00'));
 });
 
@@ -206,3 +206,49 @@ test('The Inner Game of Tennis PDF is configured at ₹49 with SEO metadata and 
   const xml = generateXmlSitemap('https://tools.multipledarknews.com');
   assert.ok(xml.includes('<loc>https://tools.multipledarknews.com/books/the-inner-game-of-tennis-pdf</loc>'));
 });
+
+test('The Back of the Napkin PDF is configured at ₹49 with 327 pages, 16 chapters, SEO metadata, and sitemap entry', async () => {
+  const { resolveRouteSeoMeta, injectRouteSeoIntoHtml } = await import('./seoHtml');
+  const napkinBook = getBookBySlugFromList(BUILTIN_BOOKS_CATALOG, 'the-back-of-the-napkin-pdf');
+  assert.ok(napkinBook, 'The Back of the Napkin book must exist in BUILTIN_BOOKS_CATALOG');
+  assert.equal(napkinBook!.author, 'Dan Roam');
+  assert.equal(napkinBook!.priceInr, 49);
+  assert.equal(formatBookPrice(napkinBook!, 'INR').current, '₹49');
+  assert.equal(napkinBook!.pages, 327);
+  assert.equal(napkinBook!.chapters.length, 16);
+  assert.equal(napkinBook!.isbn, '978-1-59184-306-1');
+  assert.equal(napkinBook!.coverImage, '/assets/books/the-back-of-the-napkin.jpg');
+  assert.ok(napkinBook!.sourcePdfUrl?.endsWith('.pdf'));
+
+  const match = resolveAppRoute('/books/the-back-of-the-napkin-pdf', '', '', {
+    findToolBySlug: () => undefined,
+    hasCategory: () => false,
+    findBookBySlug: (slug) => {
+      const b = getBookBySlugFromList(BUILTIN_BOOKS_CATALOG, slug);
+      return b ? { slug: b.slug } : undefined;
+    },
+  });
+  assert.equal(match.is404, false);
+  assert.equal(match.view, 'books');
+  assert.equal(match.param, 'the-back-of-the-napkin-pdf');
+
+  const seo = resolveRouteSeoMeta(match, BUILTIN_BOOKS_CATALOG);
+  assert.ok(seo.title.includes('₹49'));
+  assert.ok(seo.description.includes('327 pages'));
+  assert.ok(seo.keywords && seo.keywords.includes('the back of the napkin pdf'));
+  assert.ok(seo.ogImage?.endsWith('/assets/books/the-back-of-the-napkin.jpg'));
+  assert.equal((seo.jsonLd as any)?.['@type'], 'Book');
+  assert.equal((seo.jsonLd as any)?.offers?.price, '49');
+  assert.equal((seo.jsonLd as any)?.offers?.priceCurrency, 'INR');
+
+  const injected = injectRouteSeoIntoHtml(
+    '<html><head><title>Default</title><meta name="description" content="d" /><meta name="keywords" content="k" /><meta name="robots" content="r" /><meta property="og:type" content="website" /><meta property="og:title" content="t" /><meta property="og:description" content="d" /><meta property="og:image" content="i" /><meta name="twitter:title" content="t" /><meta name="twitter:description" content="d" /><meta name="twitter:image" content="i" /><link rel="canonical" href="c" /></head><body></body></html>',
+    seo
+  );
+  assert.ok(injected.includes('id="ssr-route-jsonld"'));
+  assert.ok(injected.includes('the-back-of-the-napkin.jpg'));
+
+  const xml = generateXmlSitemap('https://tools.multipledarknews.com');
+  assert.ok(xml.includes('<loc>https://tools.multipledarknews.com/books/the-back-of-the-napkin-pdf</loc>'));
+});
+

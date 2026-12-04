@@ -185,7 +185,22 @@ export function getSellerPaymentConfig(): SellerPaymentConfig {
     const raw = localStorage.getItem(SELLER_CONFIG_KEY);
     const hasAccessCode = Boolean(localStorage.getItem(ACCESS_CODE_HASH_KEY));
     if (!raw) return { ...DEFAULT_SELLER_CONFIG, hasAccessCode };
-    return { ...DEFAULT_SELLER_CONFIG, ...JSON.parse(raw), hasAccessCode };
+    const parsed = JSON.parse(raw) as Partial<SellerPaymentConfig>;
+    const cleanQr =
+      parsed.upiQrImageUrl && !parsed.upiQrImageUrl.includes('AccountQRCodeBank_Of_Baroda')
+        ? parsed.upiQrImageUrl
+        : DEFAULT_SELLER_CONFIG.upiQrImageUrl;
+    const cleanPayee =
+      parsed.payeeName && parsed.payeeName !== 'Sohit Kumar'
+        ? parsed.payeeName
+        : DEFAULT_SELLER_CONFIG.payeeName;
+    return {
+      ...DEFAULT_SELLER_CONFIG,
+      ...parsed,
+      upiQrImageUrl: cleanQr,
+      payeeName: cleanPayee,
+      hasAccessCode,
+    };
   } catch {
     return DEFAULT_SELLER_CONFIG;
   }

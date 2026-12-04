@@ -4,9 +4,7 @@ import {
   ArrowLeft,
   ArrowRight,
   BookOpen,
-  Check,
   CheckCircle2,
-  Copy,
   CreditCard,
   Download,
   ExternalLink,
@@ -119,7 +117,6 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
   const [referenceCode, setReferenceCode] = useState('');
   const [upiQrDataUrl, setUpiQrDataUrl] = useState<string>('');
   const [upiQrViewMode, setUpiQrViewMode] = useState<'official' | 'amount'>('official');
-  const [copiedUpi, setCopiedUpi] = useState(false);
   const [checkoutErrors, setCheckoutErrors] = useState<string[]>([]);
   const [checkoutBusy, setCheckoutBusy] = useState(false);
   const [latestOrder, setLatestOrder] = useState<{ order: BookOrderRecord; downloadToken?: string } | null>(null);
@@ -928,7 +925,7 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
 
                   <p className="text-sm sm:text-base text-slate-300 max-w-2xl leading-relaxed">
                     Download actionable engineering manuals, mindset classics, video advertisement frameworks, SEO
-                    blueprints, and free study guides curated by Sohit Aarya. Read a real multi-page sample preview before buying.
+                    blueprints, and free study guides. Read a real multi-page sample preview before buying.
                   </p>
 
                   <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -1555,7 +1552,7 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
                     </div>
                     <p className="text-slate-400 leading-relaxed">
                       Pay instantly via UPI (GPay, PhonePe, Paytm), Indian Debit/Credit Cards, Netbanking, or Wallets.
-                      Your full 145-page PDF unlocks right after payment verification.
+                      Your full {checkoutBook.pages}-page PDF unlocks right after payment verification.
                     </p>
                   </div>
                 )}
@@ -1606,19 +1603,30 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
                   <div className="p-4 rounded-2xl bg-[#16161c] border border-[#282832] flex flex-col sm:flex-row items-center gap-4">
                     {(sellerConfig.upiQrImageUrl || upiQrDataUrl) && (
                       <div className="flex flex-col items-center gap-2 shrink-0">
-                        {sellerConfig.upiQrImageUrl && upiQrViewMode === 'official' ? (
-                          <img
-                            src={sellerConfig.upiQrImageUrl}
-                            alt="PhonePe Accepted Here — Scan & Pay QR Code (Sohit Kumar)"
-                            className="h-52 sm:h-56 w-auto rounded-xl border border-[#2c2c38] bg-[#0e0e0e] shadow-md object-contain"
-                          />
-                        ) : (
-                          upiQrDataUrl && (
-                            <div className="p-2 rounded-xl bg-white">
-                              <img src={upiQrDataUrl} alt="UPI Payment QR" className="w-36 h-36" />
-                            </div>
-                          )
-                        )}
+                        <a
+                          href={upiPaymentUri}
+                          aria-label={`Click QR code to open UPI app and pay ₹${checkoutBook.priceInr}`}
+                          className="group relative block rounded-2xl bg-white p-2 border-2 border-[#2c2c38] hover:border-emerald-400 shadow-lg transition-all cursor-pointer"
+                        >
+                          {sellerConfig.upiQrImageUrl && upiQrViewMode === 'official' ? (
+                            <img
+                              src={sellerConfig.upiQrImageUrl}
+                              alt="Scan or Tap QR Code to Pay via UPI"
+                              className="w-40 h-40 sm:w-44 sm:h-44 rounded-lg object-contain"
+                            />
+                          ) : (
+                            upiQrDataUrl && (
+                              <img
+                                src={upiQrDataUrl}
+                                alt={`Scan or Tap QR Code to Pay ₹${checkoutBook.priceInr} via UPI`}
+                                className="w-40 h-40 sm:w-44 sm:h-44 rounded-lg object-contain"
+                              />
+                            )
+                          )}
+                          <span className="mt-1.5 block text-center text-[10px] font-extrabold uppercase tracking-wide text-slate-900 group-hover:text-emerald-700">
+                            Tap QR to Open UPI App →
+                          </span>
+                        </a>
                         {sellerConfig.upiQrImageUrl && upiQrDataUrl && (
                           <div className="inline-flex items-center gap-1 rounded-lg bg-[#0c0c10] border border-[#24242c] p-0.5 text-[10px] font-semibold">
                             <button
@@ -1628,7 +1636,7 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
                                 upiQrViewMode === 'official' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-white'
                               }`}
                             >
-                              PhonePe QR
+                              Standard QR
                             </button>
                             <button
                               type="button"
@@ -1643,42 +1651,28 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
                         )}
                       </div>
                     )}
-                    <div className="space-y-2.5 text-xs min-w-0 flex-1 w-full">
-                      <div className="font-bold text-white">Scan QR or Pay via PhonePe, GPay, Paytm</div>
-                      <div className="text-slate-400">
-                        Pay <strong className="text-emerald-400">₹{checkoutBook.priceInr}</strong> directly to{' '}
-                        <span className="text-slate-200 font-semibold">{sellerConfig.payeeName}</span>
+                    <div className="space-y-3 text-xs min-w-0 flex-1 w-full">
+                      <div className="font-bold text-white text-sm">
+                        Instant UPI Pay — <span className="text-emerald-400 font-mono">₹{checkoutBook.priceInr}</span>
                       </div>
-                      <div className="flex items-center gap-2 bg-[#0c0c10] border border-[#24242c] px-2.5 py-1.5 rounded-lg font-mono text-[11px] text-amber-300">
-                        <span className="truncate">{sellerConfig.upiId}</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            navigator.clipboard?.writeText(sellerConfig.upiId);
-                            setCopiedUpi(true);
-                            setTimeout(() => setCopiedUpi(false), 1800);
-                          }}
-                          className="ml-auto text-slate-300 hover:text-white shrink-0 cursor-pointer"
-                          aria-label="Copy UPI ID"
-                        >
-                          {copiedUpi ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                        </button>
-                      </div>
+                      <p className="text-slate-300 leading-relaxed">
+                        Click the QR code or tap the UPI button below to open your payment app (GPay, PhonePe, Paytm, BHIM) directly.
+                      </p>
                       <div className="flex flex-col sm:flex-row gap-2">
                         {upiPaymentUri && (
                           <a
                             href={upiPaymentUri}
-                            className="flex-1 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] flex items-center justify-center gap-1.5 transition-colors"
+                            className="flex-1 py-2.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/40 transition-colors"
                           >
-                            <Smartphone className="w-3.5 h-3.5 shrink-0" />
-                            <span>Open UPI App (₹{checkoutBook.priceInr})</span>
+                            <Smartphone className="w-4 h-4 shrink-0" />
+                            <span>Pay ₹{checkoutBook.priceInr} via UPI App</span>
                           </a>
                         )}
                         {sellerConfig.upiQrImageUrl && (
                           <a
                             href={sellerConfig.upiQrImageUrl}
-                            download="sohit-kumar-phonepe-qr.png"
-                            className="py-2 px-3 rounded-xl bg-[#0c0c10] hover:bg-slate-800 border border-[#2c2c38] text-slate-200 font-bold text-[11px] flex items-center justify-center gap-1.5 transition-colors"
+                            download="upi-payment-qr.png"
+                            className="py-2.5 px-3 rounded-xl bg-[#0c0c10] hover:bg-slate-800 border border-[#2c2c38] text-slate-200 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors"
                           >
                             <Download className="w-3.5 h-3.5 shrink-0" />
                             <span>Save QR</span>
