@@ -227,6 +227,21 @@ export default function App() {
   let seoDescription = 'Official personal profile of Sohit Aarya. Full-stack developer, digital creator, and founder of MultipleDarkNews and the 331 in-browser tools platform.';
   let canonicalUrl = 'https://tools.multipledarknews.com';
   let keywords = ['sohit aarya', 'sohit aarya portfolio', 'web developer', 'multipledarknews', '331 tools', 'digital creator'];
+  let seoOgImage: string | undefined;
+  let seoOgType: 'website' | 'article' | 'book' = 'website';
+  let seoBookSchema:
+    | {
+        name: string;
+        author: string;
+        description: string;
+        isbn?: string;
+        pages: number;
+        inLanguage: string;
+        image: string;
+        priceInr: number;
+        url: string;
+      }
+    | undefined;
   let breadcrumbs = [{ name: 'Home', url: 'https://tools.multipledarknews.com' }];
 
   if (currentView === 'portfolio') {
@@ -299,18 +314,42 @@ export default function App() {
   } else if (currentView === 'books') {
     const matchedBook = currentParam ? getBookBySlugFromList(getBooksCatalog(), currentParam) : undefined;
     if (matchedBook) {
-      seoTitle = `${matchedBook.title} — PDF Book | MultipleDarkNews Store`;
-      seoDescription = `${matchedBook.subtitle}. Instant digital PDF download (${matchedBook.pages} pages, ${matchedBook.language}) by ${matchedBook.author}.`;
-      canonicalUrl = `https://tools.multipledarknews.com/books/${matchedBook.slug}`;
-      keywords = ['pdf book', matchedBook.category.toLowerCase(), matchedBook.author.toLowerCase(), 'digital ebook pdf'];
+      const bookCanonical = `https://tools.multipledarknews.com/books/${matchedBook.slug}`;
+      const bookCover = matchedBook.coverImage.startsWith('http')
+        ? matchedBook.coverImage
+        : `https://tools.multipledarknews.com${matchedBook.coverImage.startsWith('/') ? matchedBook.coverImage : `/${matchedBook.coverImage}`}`;
+      seoTitle = matchedBook.seoTitle || `${matchedBook.title} — PDF Book | MultipleDarkNews Store`;
+      seoDescription =
+        matchedBook.seoDescription ||
+        `${matchedBook.subtitle}. Instant digital PDF download (${matchedBook.pages} pages, ${matchedBook.language}) by ${matchedBook.author}.`;
+      canonicalUrl = bookCanonical;
+      seoOgImage = bookCover;
+      seoOgType = 'book';
+      keywords = matchedBook.keywords || [
+        `${matchedBook.title.toLowerCase()} pdf`,
+        matchedBook.category.toLowerCase(),
+        matchedBook.author.toLowerCase(),
+        'digital ebook pdf',
+      ];
+      seoBookSchema = {
+        name: matchedBook.title,
+        author: matchedBook.author,
+        description: seoDescription,
+        isbn: matchedBook.isbn,
+        pages: matchedBook.pages,
+        inLanguage: matchedBook.language,
+        image: bookCover,
+        priceInr: matchedBook.priceInr,
+        url: bookCanonical,
+      };
       breadcrumbs = [
         { name: 'Home', url: 'https://tools.multipledarknews.com' },
         { name: 'PDF Books', url: 'https://tools.multipledarknews.com/books' },
-        { name: matchedBook.title, url: `https://tools.multipledarknews.com/books/${matchedBook.slug}` },
+        { name: matchedBook.title, url: bookCanonical },
       ];
     } else {
       seoTitle = 'Digital PDF Books Store & Guides | MultipleDarkNews';
-      seoDescription = 'Explore technical PDF books, video ad playbooks, SEO manuals, and free starter guides with instant PDF download by Sohit Aarya.';
+      seoDescription = 'Explore technical PDF books, mindset classics, video ad playbooks, SEO manuals, and free starter guides with instant PDF download.';
       canonicalUrl = 'https://tools.multipledarknews.com/books';
       keywords = ['pdf books store', 'digital ebooks', 'sohit aarya books', 'instant pdf download'];
       breadcrumbs = [
@@ -336,6 +375,8 @@ export default function App() {
           description={seoDescription}
           canonicalUrl={canonicalUrl}
           keywords={keywords}
+          ogType={seoOgType}
+          ogImage={seoOgImage}
           breadcrumbs={breadcrumbs}
           ogLocale={langMeta.ogLocale}
           inLanguage={lang}
@@ -352,6 +393,7 @@ export default function App() {
           }
           toolCategory={currentTool ? currentTool.category : undefined}
           toolName={currentTool ? currentTool.name : undefined}
+          bookSchema={seoBookSchema}
         />
 
         {/* Flagship View: Sohit Aarya Official Profile */}

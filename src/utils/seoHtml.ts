@@ -9,6 +9,10 @@ export interface RouteSeoMeta {
   description: string;
   canonicalUrl: string;
   noIndex: boolean;
+  keywords?: string[];
+  ogImage?: string;
+  ogType?: string;
+  jsonLd?: Record<string, unknown>;
 }
 
 const BASE_ORIGIN = 'https://tools.multipledarknews.com';
@@ -45,17 +49,60 @@ export function resolveRouteSeoMeta(match: RouteMatch, booksList: BookDefinition
     if (match.param) {
       const book = getBookBySlugFromList(booksList, match.param);
       if (book) {
+        const canonical = `${BASE_ORIGIN}/books/${book.slug}`;
+        const coverUrl = book.coverImage.startsWith('http')
+          ? book.coverImage
+          : `${BASE_ORIGIN}${book.coverImage.startsWith('/') ? book.coverImage : `/${book.coverImage}`}`;
+        const bookDesc =
+          book.seoDescription ||
+          `${book.subtitle}. Instant digital PDF download (${book.pages} pages, ${book.language}) by ${book.author}.`;
         return {
-          title: `${book.title} — PDF Book | MultipleDarkNews Store`,
-          description: `${book.subtitle}. Instant digital PDF download (${book.pages} pages, ${book.language}) by ${book.author}.`,
-          canonicalUrl: `${BASE_ORIGIN}/books/${book.slug}`,
+          title: book.seoTitle || `${book.title} — PDF Book | MultipleDarkNews Store`,
+          description: bookDesc,
+          canonicalUrl: canonical,
           noIndex: false,
+          ogType: 'book',
+          ogImage: coverUrl,
+          keywords: book.keywords || [
+            book.title.toLowerCase(),
+            `${book.title.toLowerCase()} pdf`,
+            book.author.toLowerCase(),
+            book.category.toLowerCase(),
+          ],
+          jsonLd: {
+            '@context': 'https://schema.org',
+            '@type': 'Book',
+            name: book.title,
+            description: bookDesc,
+            url: canonical,
+            image: coverUrl,
+            bookFormat: 'https://schema.org/EBook',
+            numberOfPages: book.pages,
+            inLanguage: book.language,
+            ...(book.isbn ? { isbn: book.isbn } : {}),
+            author: {
+              '@type': 'Person',
+              name: book.author,
+            },
+            publisher: {
+              '@type': 'Organization',
+              name: 'MultipleDarkNews Store',
+              url: `${BASE_ORIGIN}/books`,
+            },
+            offers: {
+              '@type': 'Offer',
+              price: String(book.priceInr),
+              priceCurrency: 'INR',
+              availability: 'https://schema.org/InStock',
+              url: canonical,
+            },
+          },
         };
       }
     }
     return {
       title: 'Digital PDF Books Store & Guides | MultipleDarkNews',
-      description: 'Explore premium digital PDF books, engineering playbooks, video ad guides, SEO manuals, and free starter eBooks with instant PDF downloads by Sohit Aarya.',
+      description: 'Explore premium digital PDF books, engineering playbooks, mindset classics, video ad guides, SEO manuals, and free starter eBooks with instant PDF downloads.',
       canonicalUrl: `${BASE_ORIGIN}/books`,
       noIndex: false,
     };
@@ -69,6 +116,7 @@ export function resolveRouteSeoMeta(match: RouteMatch, booksList: BookDefinition
         description: tool.seoDescription || tool.description,
         canonicalUrl: `${BASE_ORIGIN}/${tool.slug}`,
         noIndex: false,
+        keywords: tool.keywords,
       };
     }
   }
@@ -164,8 +212,34 @@ export function injectRouteSeoIntoHtml(html: string, meta: RouteSeoMeta): string
     .replace(/<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/?>/i, `<meta name="twitter:description" content="${safeDesc}" />`)
     .replace(/<link\s+rel="canonical"\s+href="[^"]*"\s*\/?>/i, `<link rel="canonical" href="${safeUrl}" />`);
 
+  if (meta.keywords && meta.keywords.length > 0) {
+    const safeKeywords = escapeHtmlAttr(meta.keywords.join(', '));
+    out = out.replace(/<meta\s+name="keywords"\s+content="[^"]*"\s*\/?>/i, `<meta name="keywords" content="${safeKeywords}" />`);
+  }
+
+  if (meta.ogType) {
+    const safeOgType = escapeHtmlAttr(meta.ogType);
+    out = out.replace(/<meta\s+property="og:type"\s+content="[^"]*"\s*\/?>/i, `<meta property="og:type" content="${safeOgType}" />`);
+  }
+
+  if (meta.ogImage) {
+    const safeImg = escapeHtmlAttr(meta.ogImage);
+    out = out
+      .replace(/<meta\s+property="og:image"\s+content="[^"]*"\s*\/?>/i, `<meta property="og:image" content="${safeImg}" />`)
+      .replace(/<meta\s+name="twitter:image"\s+content="[^"]*"\s*\/?>/i, `<meta name="twitter:image" content="${safeImg}" />`);
+  }
+
   if (!/property="og:url"/i.test(out)) {
     out = out.replace(/<\/head>/i, `    <meta property="og:url" content="${safeUrl}" />\n  </head>`);
   }
+
+  if (meta.jsonLd) {
+    const safeJsonLd = JSON.stringify(meta.jsonLd).replace(/</g, '\\u003c');
+    out = out.replace(
+      /<\/head>/i,
+      `    <script id="ssr-route-jsonld" type="application/ld+json">${safeJsonLd}</script>\n  </head>`
+    );
+  }
+
   return out;
 }

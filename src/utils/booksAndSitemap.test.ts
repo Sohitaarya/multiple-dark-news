@@ -158,3 +158,45 @@ test('generateBookPdfBytes produces genuine multi-page PDF bytes for sample and 
   const fullHeader = new TextDecoder().decode(fullBytes.slice(0, 5));
   assert.equal(fullHeader, '%PDF-');
 });
+
+test('The Inner Game of Tennis PDF is configured at ₹49 with SEO metadata and sitemap entry', async () => {
+  const { resolveRouteSeoMeta, injectRouteSeoIntoHtml } = await import('./seoHtml');
+  const tennisBook = getBookBySlugFromList(BUILTIN_BOOKS_CATALOG, 'the-inner-game-of-tennis-pdf');
+  assert.ok(tennisBook, 'The Inner Game of Tennis book must exist in BUILTIN_BOOKS_CATALOG');
+  assert.equal(tennisBook!.priceInr, 49);
+  assert.equal(formatBookPrice(tennisBook!, 'INR').current, '₹49');
+  assert.equal(tennisBook!.pages, 145);
+  assert.equal(tennisBook!.chapters.length, 10);
+  assert.ok(tennisBook!.sourcePdfUrl?.endsWith('.pdf'));
+
+  const match = resolveAppRoute('/books/the-inner-game-of-tennis-pdf', '', '', {
+    findToolBySlug: () => undefined,
+    hasCategory: () => false,
+    findBookBySlug: (slug) => {
+      const b = getBookBySlugFromList(BUILTIN_BOOKS_CATALOG, slug);
+      return b ? { slug: b.slug } : undefined;
+    },
+  });
+  assert.equal(match.is404, false);
+  assert.equal(match.view, 'books');
+  assert.equal(match.param, 'the-inner-game-of-tennis-pdf');
+
+  const seo = resolveRouteSeoMeta(match, BUILTIN_BOOKS_CATALOG);
+  assert.ok(seo.title.includes('₹49'));
+  assert.ok(seo.description.includes('145 pages'));
+  assert.ok(seo.keywords && seo.keywords.includes('the inner game of tennis pdf'));
+  assert.ok(seo.ogImage?.endsWith('/assets/books/the-inner-game-of-tennis.jpg'));
+  assert.equal((seo.jsonLd as any)?.['@type'], 'Book');
+  assert.equal((seo.jsonLd as any)?.offers?.price, '49');
+  assert.equal((seo.jsonLd as any)?.offers?.priceCurrency, 'INR');
+
+  const injected = injectRouteSeoIntoHtml(
+    '<html><head><title>Default</title><meta name="description" content="d" /><meta name="keywords" content="k" /><meta name="robots" content="r" /><meta property="og:type" content="website" /><meta property="og:title" content="t" /><meta property="og:description" content="d" /><meta property="og:image" content="i" /><meta name="twitter:title" content="t" /><meta name="twitter:description" content="d" /><meta name="twitter:image" content="i" /><link rel="canonical" href="c" /></head><body></body></html>',
+    seo
+  );
+  assert.ok(injected.includes('id="ssr-route-jsonld"'));
+  assert.ok(injected.includes('the-inner-game-of-tennis.jpg'));
+
+  const xml = generateXmlSitemap('https://tools.multipledarknews.com');
+  assert.ok(xml.includes('<loc>https://tools.multipledarknews.com/books/the-inner-game-of-tennis-pdf</loc>'));
+});

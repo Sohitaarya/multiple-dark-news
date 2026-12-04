@@ -53,6 +53,11 @@ export interface BookDefinition {
   paymentLinkUrl?: string;
   hasUploadedPdf?: boolean;
   uploadedPdfFileName?: string;
+  sourcePdfUrl?: string;
+  isbn?: string;
+  seoTitle?: string;
+  seoDescription?: string;
+  keywords?: string[];
   updatedAt: string;
 }
 
@@ -97,6 +102,155 @@ export const DEFAULT_SELLER_CONFIG: SellerPaymentConfig = {
 };
 
 export const BUILTIN_BOOKS_CATALOG: BookDefinition[] = [
+  {
+    id: 'book-inner-game-of-tennis',
+    slug: 'the-inner-game-of-tennis-pdf',
+    title: 'The Inner Game of Tennis: The Classic Guide to the Mental Side of Peak Performance',
+    subtitle: 'Master effortless focus, quiet self-doubt (Self 1), and perform at your peak under pressure — by W. Timothy Gallwey',
+    author: 'W. Timothy Gallwey',
+    category: 'Productivity & Study',
+    language: 'English',
+    pages: 145,
+    fileSizeLabel: 'PDF • 1.3 MB (145 Pages)',
+    priceInr: 49,
+    mrpInr: 299,
+    priceUsd: 1,
+    mrpUsd: 6,
+    isbn: '978-0-307-75885-9',
+    coverImage: '/assets/books/the-inner-game-of-tennis.jpg',
+    sourcePdfUrl: '/assets/aistudio/The_Inner_Game_of_Tennis__The_C_-_W._Timothy_Gallwey_91292a7b.pdf',
+    hasUploadedPdf: true,
+    uploadedPdfFileName: 'The Inner Game of Tennis - W. Timothy Gallwey.pdf',
+    seoTitle: 'The Inner Game of Tennis PDF Download (₹49) | W. Timothy Gallwey',
+    seoDescription:
+      'Download The Inner Game of Tennis PDF (145 pages, ₹49) by W. Timothy Gallwey. Master Self 1 vs Self 2, effortless focus, habit change, and peak mental performance.',
+    keywords: [
+      'the inner game of tennis pdf',
+      'the inner game of tennis book',
+      'w timothy gallwey inner game of tennis',
+      'inner game of tennis pdf download 49',
+      'the mental side of peak performance',
+      'self 1 and self 2 peak performance',
+      'sports psychology pdf ebook',
+      'focus concentration mindset book pdf',
+    ],
+    description:
+      'Get the complete 145-page digital PDF edition of The Inner Game of Tennis: The Classic Guide to the Mental Side of Peak Performance by W. Timothy Gallwey (2008 Random House Trade Paperbacks edition, featuring a Foreword by Pete Carroll and Preface by Zach Kleinman). Discover how quieting Self 1—your inner critic—and trusting Self 2 unlocks relaxed concentration, natural skill acquisition, and peak performance across sports, study, work, and daily life.',
+    highlights: [
+      'Complete 145-page digital PDF edition (₹49 instant download after confirmation)',
+      'Understand Self 1 (the conscious critic) vs. Self 2 (your natural high-performance capability)',
+      'Practical mental focus drills including nonjudgmental observation and the Bounce-Hit method',
+      'Step-by-step framework for breaking old technical habits without forcing or over-thinking',
+      'Includes Foreword by Pete Carroll, Preface by Zach Kleinman, and all 10 full chapters',
+    ],
+    sampleExcerpt:
+      'Every game is composed of two parts: an outer game played against an external opponent, and an inner game played inside the mind against self-doubt, lapses in focus, and anxiety. Learning to quiet Self 1 and trust Self 2 is the doorway to peak performance on the court and off it.',
+    isFeatured: true,
+    published: true,
+    updatedAt: '2026-12-04',
+    chapters: [
+      {
+        title: 'Chapter One — Reflections on the Mental Side of Tennis',
+        summary: 'Why mental interference—not lack of technical instruction—causes most unforced errors.',
+        keyTakeaways: [
+          'Distinguish between the Outer Game (strokes and tactics) and the Inner Game (mental calm and focus).',
+          'Notice how trying too hard creates physical tension and stiff execution.',
+          'Observe your shots clearly instead of judging yourself as good or bad.',
+        ],
+        body: 'Introduces how players often perform far below their capability when over-instructing themselves mid-rally, and why shifting attention toward calm awareness unlocks fluid movement.',
+      },
+      {
+        title: 'Chapter Two — The Discovery of the Two Selves',
+        summary: 'Meeting Self 1 (the verbal teller and critic) and Self 2 (the instinctive doer).',
+        keyTakeaways: [
+          'Self 1 issues verbal commands and criticizes outcomes.',
+          'Self 2 coordinates thousands of muscles effortlessly when undisturbed.',
+          'Peak performance begins when you align trust between Self 1 and Self 2.',
+        ],
+        body: 'Explains the central Inner Game model: improving your game requires improving the relationship between the conscious ego mind (Self 1) and the capable subconscious body-mind (Self 2).',
+      },
+      {
+        title: 'Chapter Three — Quieting Self 1',
+        summary: 'Letting go of harsh self-judgment and letting the mind become still.',
+        keyTakeaways: [
+          'Replace "good shot / bad shot" labels with neutral sensory observation.',
+          'Judgment triggers defensive over-correction; neutral awareness invites natural adjustment.',
+          'Use calm attention on ball trajectory, spin, and rhythm to quiet inner chatter.',
+        ],
+        body: 'Demonstrates practical ways to silence negative self-talk and mental evaluation so natural athletic adjustments emerge without muscular tightness.',
+      },
+      {
+        title: 'Chapter Four — Trusting Self 2',
+        summary: 'Stepping back so instinctive coordination can execute what it already knows.',
+        keyTakeaways: [
+          'Respect Self 2 by giving clear visual pictures rather than micromanaging muscle mechanics.',
+          'Let mistakes happen without panic so natural feedback loops work.',
+          'Experience effortless flow when mental interference pauses.',
+        ],
+        body: 'Shows how trusting Self 2 feels like "letting it happen" instead of "making it happen," liberating fluidity under competitive pressure.',
+      },
+      {
+        title: 'Chapter Five — Discovering Technique',
+        summary: 'Learning physical form through imagery, imitation, and feeling rather than rigid drills.',
+        keyTakeaways: [
+          'Pictures teach Self 2 far better than complex verbal checklists.',
+          'Experiment playfully with grip, swing path, and follow-through.',
+          'Pay close attention to tactile feedback and ball flight rather than textbook stiffness.',
+        ],
+        body: 'Reframes technical coaching around visual demonstration and experiential feel so learners absorb sound strokes rapidly.',
+      },
+      {
+        title: 'Chapter Six — Changing Habits',
+        summary: 'Replacing ingrained patterns effortlessly instead of fighting old muscle memory.',
+        keyTakeaways: [
+          'Fighting an old habit directly strengthens anxiety and resistance.',
+          'Start a new groove consciously by picturing the desired outcome and observing without judgment.',
+          'Follow the structured 4-step Inner Game learning loop for lasting change.',
+        ],
+        body: 'Outlines a calm alternative to forceful habit-breaking: observe the existing habit cleanly, visualize the desired result, trust Self 2, and note results objectively.',
+      },
+      {
+        title: 'Chapter Seven — Concentration: Learning to Focus',
+        summary: 'Training relaxed, absorbed attention through Bounce-Hit, sight, sound, and feel.',
+        keyTakeaways: [
+          'True concentration is effortless fascination rather than strained squinting or tension.',
+          'Track seams of the ball, say "Bounce" and "Hit" mentally, and listen to crisp contact.',
+          'Return attention gently to the ball whenever your mind wanders to the score.',
+        ],
+        body: 'Details timeless concentration anchors—visual focus, rhythmic auditory cues, and body sensation—that keep you anchored in the present point.',
+      },
+      {
+        title: 'Chapter Eight — Games People Play on the Court',
+        summary: 'Recognizing ego-driven motives, image protection, and excuse-making habits.',
+        keyTakeaways: [
+          'Notice subtle ego games: playing to impress, hiding weakness, or sabotaging focus.',
+          'Spot fear of failure before it tightens key points.',
+          'Detach self-worth from match score so you compete freely.',
+        ],
+        body: 'Examines the psychological traps athletes fall into—seeking validation, avoiding embarrassment, or inventing excuses—and how self-awareness dissolves them.',
+      },
+      {
+        title: 'Chapter Nine — The Meaning of Competition',
+        summary: 'Viewing opponents as partners who challenge you to reach your personal best.',
+        keyTakeaways: [
+          'Overcoming obstacles matters more than humiliating an opponent.',
+          'Tough matches expose growth areas and deepen resilience.',
+          'True winning means giving full effort with composure regardless of the scoreboard.',
+        ],
+        body: 'Redefines winning and losing around maximum effort and obstacle mastery rather than fragile status comparison.',
+      },
+      {
+        title: 'Chapter Ten — The Inner Game Off the Court',
+        summary: 'Applying nonjudgmental awareness, calm focus, and Self 2 trust to work, study, and life.',
+        keyTakeaways: [
+          'Calm stability under stress starts inside perception rather than external circumstances.',
+          'The same focus principles apply to business, music, learning, and everyday challenges.',
+          'Cultivate steady clarity wherever performance matters.',
+        ],
+        body: 'Brings the entire philosophy together for students, creators, leaders, and professionals seeking calm execution in every arena beyond athletics.',
+      },
+    ],
+  },
   {
     id: 'book-web-tools-blueprint',
     slug: 'browser-tools-architecture-playbook',
@@ -388,7 +542,7 @@ export function filterAndSortBooks(books: BookDefinition[], opts: BookFilterOpti
     if (pf === 'free' && !isFree) return false;
     if (pf === 'paid' && isFree) return false;
     if (q) {
-      const hay = `${b.title} ${b.subtitle} ${b.author} ${b.category} ${b.description}`.toLowerCase();
+      const hay = `${b.title} ${b.subtitle} ${b.author} ${b.category} ${b.description} ${(b.keywords || []).join(' ')} ${b.isbn || ''}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;

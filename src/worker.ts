@@ -14,7 +14,14 @@ import { normalizePublicDomain, validatePublicHttpUrl } from './utils/networkSaf
 import { injectRouteSeoIntoHtml, resolveRouteSeoMeta } from './utils/seoHtml';
 import { generateXmlSitemap } from './services/sitemapGenerator';
 import { buildVideoInquiryMailto, validateVideoEditingInquiry } from './data/videoEditingData';
-import { BUILTIN_BOOKS_CATALOG, DEFAULT_SELLER_CONFIG, getBookBySlugFromList } from './data/booksCatalogData';
+import {
+  BUILTIN_BOOKS_CATALOG,
+  DEFAULT_SELLER_CONFIG,
+  formatBookPrice,
+  getBookBySlugFromList,
+  sanitizeBookSlug,
+  validateOrderVerification,
+} from './data/booksCatalogData';
 import {
   buildPinterestAuthUrlServer,
   extractAmazonProductServer,
@@ -291,11 +298,115 @@ export default {
     if (pathname === '/api/books/seller-config' && request.method === 'GET') {
       return jsonResponse({ success: true, config: DEFAULT_SELLER_CONFIG }, 200, request);
     }
+    if (pathname === '/api/books/checkout' && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as {
+        bookId?: string;
+        buyerName?: string;
+        buyerEmail?: string;
+        paymentMethod?: any;
+        referenceCode?: string;
+      };
+      const book = BUILTIN_BOOKS_CATALOG.find(
+        (b) => b.id === body.bookId || sanitizeBookSlug(b.slug) === sanitizeBookSlug(String(body.bookId || ''))
+      );
+      if (!book || !book.published) {
+        return jsonResponse({ success: false, error: 'Selected book was not found.' }, 404, request);
+      }
+      const isFree = book.priceInr <= 0 && book.priceUsd <= 0;
+      const effectiveMethod = isFree ? 'FREE' : body.paymentMethod;
+      const validation = validateOrderVerification({
+        buyerName: body.buyerName,
+        buyerEmail: body.buyerEmail,
+        paymentMethod: effectiveMethod,
+        referenceCode: body.referenceCode,
+      });
+      if (!validation.valid) {
+        return jsonResponse({ success: false, errors: validation.errors }, 400, request);
+      }
+      const orderId = `MDN-BK-${Date.now().toString(36).toUpperCase()}`;
+      const secretText = env.SESSION_SECRET || 'mdn-books-edge-signing-key';
+      const payload = btoa(JSON.stringify({ bookId: book.id, orderId, exp: Date.now() + 7 * 24 * 60 * 60 * 1000 }));
+      const key = await crypto.subtle.importKey(
+        'raw',
+        new TextEncoder().encode(secretText),
+        { name: 'HMAC', hash: 'SHA-256' },
+        false,
+        ['sign']
+      );
+      const sigBuf = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payload));
+      const sigHex = Array.from(new Uint8Array(sigBuf))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+      const downloadToken = `${payload}.${sigHex}`;
+      return jsonResponse(
+        {
+          success: true,
+          order: {
+            orderId,
+            bookId: book.id,
+            bookSlug: book.slug,
+            bookTitle: book.title,
+            buyerName: validation.sanitized.buyerName,
+            buyerEmail: validation.sanitized.buyerEmail,
+            paymentMethod: effectiveMethod,
+            referenceCode: isFree ? 'FREE-EDITION' : validation.sanitized.referenceCode,
+            amountLabel: formatBookPrice(book, 'INR').current,
+            createdAt: new Date().toISOString(),
+          },
+          downloadToken,
+        },
+        200,
+        request
+      );
+    }
     if (pathname.startsWith('/api/books/') && request.method === 'GET') {
-      const slug = pathname.replace('/api/books/', '').split('/')[0] || '';
+      const parts = pathname.replace('/api/books/', '').split('/').filter(Boolean);
+      const slug = parts[0] || '';
       const matched = getBookBySlugFromList(BUILTIN_BOOKS_CATALOG, slug);
       if (!matched || !matched.published) {
         return jsonResponse({ success: false, error: 'Book not found' }, 404, request);
+      }
+      if (parts[1] === 'pdf') {
+        const isFree = matched.priceInr <= 0 && matched.priceUsd <= 0;
+        const tokenParam = url.searchParams.get('token') || '';
+        let tokenValid = false;
+        if (tokenParam.includes('.')) {
+          try {
+            const [payload, sigHex] = tokenParam.split('.');
+            const secretText = env.SESSION_SECRET || 'mdn-books-edge-signing-key';
+            const key = await crypto.subtle.importKey(
+              'raw',
+              new TextEncoder().encode(secretText),
+              { name: 'HMAC', hash: 'SHA-256' },
+              false,
+              ['verify']
+            );
+            const sigBytes = new Uint8Array(
+              (sigHex.match(/.{1,2}/g) || []).map((hex) => parseInt(hex, 16))
+            );
+            const verified = await crypto.subtle.verify('HMAC', key, sigBytes, new TextEncoder().encode(payload));
+            if (verified) {
+              const parsed = JSON.parse(atob(payload)) as { bookId?: string; exp?: number };
+              tokenValid = parsed.bookId === matched.id && typeof parsed.exp === 'number' && parsed.exp > Date.now();
+            }
+          } catch {
+            tokenValid = false;
+          }
+        }
+        if (!isFree && !tokenValid) {
+          return jsonResponse({ success: false, error: 'Valid purchase token required to download paid PDF.' }, 403, request);
+        }
+        if (!matched.sourcePdfUrl) {
+          return jsonResponse({ success: false, error: 'No bundled server PDF configured for this book.' }, 404, request);
+        }
+        const pdfRes = await env.ASSETS.fetch(new Request(new URL(matched.sourcePdfUrl, url.origin)));
+        if (!pdfRes.ok) {
+          return jsonResponse({ success: false, error: 'PDF asset unavailable.' }, 404, request);
+        }
+        const headers = new Headers(pdfRes.headers);
+        headers.set('Content-Type', 'application/pdf');
+        headers.set('Content-Disposition', `attachment; filename="${sanitizeBookSlug(matched.slug)}.pdf"`);
+        return new Response(pdfRes.body, { status: 200, headers });
       }
       return jsonResponse({ success: true, book: matched }, 200, request);
     }

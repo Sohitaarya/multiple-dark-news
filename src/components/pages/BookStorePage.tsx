@@ -174,8 +174,8 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
           setStatusMessage(`Downloaded "${book.title}" (${(localBlob.byteLength / 1024).toFixed(0)} KB PDF).`);
           return;
         }
-        // 2. Try server uploaded custom PDF if present
-        if (book.hasUploadedPdf) {
+        // 2. Try server/worker uploaded or bundled custom PDF if present
+        if (book.hasUploadedPdf || book.sourcePdfUrl) {
           const tokenParam = orderInfo?.downloadToken ? `?token=${encodeURIComponent(orderInfo.downloadToken)}` : '';
           const res = await fetch(`/api/books/${encodeURIComponent(slug)}/pdf${tokenParam}`);
           if (res.ok) {
@@ -183,6 +183,15 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
             triggerPdfDownload(buf, `${slug}.pdf`);
             setStatusMessage(`Downloaded "${book.title}" PDF.`);
             return;
+          }
+          if (book.sourcePdfUrl) {
+            const staticRes = await fetch(book.sourcePdfUrl);
+            if (staticRes.ok) {
+              const buf = new Uint8Array(await staticRes.arrayBuffer());
+              triggerPdfDownload(buf, `${slug}.pdf`);
+              setStatusMessage(`Downloaded "${book.title}" (${(buf.byteLength / 1024).toFixed(0)} KB PDF).`);
+              return;
+            }
           }
         }
       }
@@ -604,8 +613,8 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
                   </h1>
 
                   <p className="text-sm sm:text-base text-slate-300 max-w-2xl leading-relaxed">
-                    Download actionable engineering manuals, video advertisement frameworks, SEO automation blueprints,
-                    and free study guides authored by Sohit Aarya. Read a real multi-page sample preview before buying.
+                    Download actionable engineering manuals, mindset classics, video advertisement frameworks, SEO
+                    blueprints, and free study guides curated by Sohit Aarya. Read a real multi-page sample preview before buying.
                   </p>
 
                   <div className="flex flex-wrap items-center gap-3 pt-1">

@@ -20,13 +20,24 @@ interface SEOHeadProps {
   description: string;
   canonicalUrl?: string;
   keywords?: string[];
-  ogType?: 'website' | 'article';
+  ogType?: 'website' | 'article' | 'book';
   ogImage?: string;
   breadcrumbs?: BreadcrumbItem[];
   faq?: FaqItem[];
   howToSteps?: HowToStep[];
   toolCategory?: string;
   toolName?: string;
+  bookSchema?: {
+    name: string;
+    author: string;
+    description: string;
+    isbn?: string;
+    pages: number;
+    inLanguage: string;
+    image: string;
+    priceInr: number;
+    url: string;
+  };
   ratingValue?: number;
   ratingCount?: number;
   noIndex?: boolean;
@@ -62,6 +73,7 @@ export const SEOHead: React.FC<SEOHeadProps> = ({
   howToSteps,
   toolCategory,
   toolName,
+  bookSchema,
   ratingValue = 4.9,
   ratingCount = 1420,
   noIndex = false,
@@ -241,6 +253,34 @@ export const SEOHead: React.FC<SEOHeadProps> = ({
       });
     }
 
+    // If on a Digital PDF Book Detail Page: Add Schema.org Book + Offer JSON-LD
+    if (bookSchema) {
+      schemaGraph.push({
+        '@type': 'Book',
+        '@id': `${bookSchema.url}#book`,
+        name: bookSchema.name,
+        description: bookSchema.description,
+        url: bookSchema.url,
+        image: bookSchema.image,
+        bookFormat: 'https://schema.org/EBook',
+        numberOfPages: bookSchema.pages,
+        inLanguage: bookSchema.inLanguage,
+        ...(bookSchema.isbn ? { isbn: bookSchema.isbn } : {}),
+        author: {
+          '@type': 'Person',
+          name: bookSchema.author,
+        },
+        publisher: { '@id': 'https://tools.multipledarknews.com/#organization' },
+        offers: {
+          '@type': 'Offer',
+          price: String(bookSchema.priceInr),
+          priceCurrency: 'INR',
+          availability: 'https://schema.org/InStock',
+          url: bookSchema.url,
+        },
+      });
+    }
+
     // BreadcrumbList Schema
     if (breadcrumbs && breadcrumbs.length > 0) {
       schemaGraph.push({
@@ -312,6 +352,7 @@ export const SEOHead: React.FC<SEOHeadProps> = ({
     howToSteps,
     toolCategory,
     toolName,
+    bookSchema,
     ratingValue,
     ratingCount,
     noIndex,

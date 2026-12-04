@@ -921,7 +921,15 @@ app.get('/api/books/:slug/pdf', (req, res) => {
   if (!isFree && !verifyBookDownloadToken(token, book.id)) {
     return res.status(403).json({ success: false, error: 'Valid purchase token required to download paid PDF.' });
   }
-  const bytes = readServerBookPdfBytes(book.id);
+  let bytes = readServerBookPdfBytes(book.id);
+  if (!bytes && book.sourcePdfUrl && book.sourcePdfUrl.startsWith('/assets/')) {
+    const publicRoot = path.resolve(__dirname, 'public');
+    const relPath = book.sourcePdfUrl.replace(/^\/+/, '');
+    const candidatePath = path.resolve(publicRoot, relPath);
+    if (candidatePath.startsWith(publicRoot + path.sep) && fs.existsSync(candidatePath)) {
+      bytes = fs.readFileSync(candidatePath);
+    }
+  }
   if (!bytes) {
     return res.status(404).json({ success: false, error: 'No custom server PDF uploaded for this book.' });
   }
@@ -1064,22 +1072,31 @@ server.on('upgrade', (request, socket, head) => {
   }
 });
 
+// Lightweight healthcheck endpoint (supports GET & HEAD)
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, status: 'ready' });
+});
+
 // Setup Vite Dev Middlewares in development or static in production
 const isProduction = process.env.NODE_ENV === 'production';
 
 async function start() {
   if (!isProduction) {
     const disableHmr = process.env.DISABLE_HMR === 'true';
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: {
-        middlewareMode: true,
-        allowedHosts: true,
-        hmr: disableHmr ? false : true,
-        ws: disableHmr ? false : { server },
-        watch: disableHmr ? null : {},
-      },
-      appType: 'custom',
+    const vitePromise = import('vite').then(({ createServer: createViteServer }) =>
+      createViteServer({
+        server: {
+          middlewareMode: true,
+          allowedHosts: true,
+          hmr: disableHmr ? false : true,
+          watch: disableHmr ? null : {},
+        },
+        appType: 'custom',
+      })
+    );
+
+    vitePromise.catch((err) => {
+      console.error('Failed to initialize Vite dev middleware:', err);
     });
 
     // Reject missing static assets cleanly with 404 instead of falling back to HTML
@@ -1099,39 +1116,76 @@ async function start() {
       return next();
     });
 
-    app.use(vite.middlewares);
+    // Respond immediately to HEAD readiness probes on page routes without waiting on Vite pre-bundling
+    app.use((req, res, next) => {
+      const pathname = (req.path || '/').split('?')[0];
+      if (
+        req.method === 'HEAD' &&
+        !pathname.startsWith('/api/') &&
+        !pathname.startsWith('/src/') &&
+        !pathname.startsWith('/@') &&
+        !pathname.startsWith('/node_modules/') &&
+        !isStaticAssetPath(pathname)
+      ) {
+        const routeCheck = isKnownAppRoute(req.originalUrl);
+        if (!routeCheck.valid || routeCheck.view === 'admin') {
+          res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+        }
+        return res.status(routeCheck.valid ? 200 : 404).set({ 'Content-Type': 'text/html; charset=UTF-8' }).end();
+      }
+      return next();
+    });
 
     app.use(async (req, res, next) => {
-      if (req.method !== 'GET' || req.originalUrl.startsWith('/api/')) {
+      try {
+        const vite = await vitePromise;
+        return vite.middlewares(req, res, next);
+      } catch (err) {
+        return next(err);
+      }
+    });
+
+    app.use(async (req, res, next) => {
+      if ((req.method !== 'GET' && req.method !== 'HEAD') || req.originalUrl.startsWith('/api/')) {
         return next();
       }
       try {
+        const vite = await vitePromise;
+        const routeCheck = isKnownAppRoute(req.originalUrl);
+        if (!routeCheck.valid || routeCheck.view === 'admin') {
+          res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+        }
+        if (req.method === 'HEAD') {
+          return res.status(routeCheck.valid ? 200 : 404).set({ 'Content-Type': 'text/html; charset=UTF-8' }).end();
+        }
         const template = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf-8');
         const transformed = await vite.transformIndexHtml(req.originalUrl, template);
-        const routeCheck = isKnownAppRoute(req.originalUrl);
         const html = injectRouteSeoIntoHtml(
           transformed,
           resolveRouteSeoMeta(routeCheck.match, readServerBooksCatalog())
         );
-        if (!routeCheck.valid || routeCheck.view === 'admin') {
-          res.setHeader('X-Robots-Tag', 'noindex, nofollow');
-        }
         return res.status(routeCheck.valid ? 200 : 404).set({ 'Content-Type': 'text/html; charset=UTF-8' }).end(html);
       } catch (e: any) {
-        vite.ssrFixStacktrace?.(e);
+        const vite = await vitePromise.catch(() => null);
+        vite?.ssrFixStacktrace?.(e);
         return next(e);
       }
     });
   } else {
     app.use(express.static(path.join(__dirname, 'dist')));
     app.use((req, res, next) => {
-      if (req.originalUrl.startsWith('/api/')) return next();
+      if ((req.method !== 'GET' && req.method !== 'HEAD') || req.originalUrl.startsWith('/api/')) {
+        return next();
+      }
       if (isStaticAssetPath(req.path)) {
         return res.status(404).type('text/plain').send('Asset Not Found');
       }
       const routeCheck = isKnownAppRoute(req.originalUrl);
       if (!routeCheck.valid || routeCheck.view === 'admin') {
         res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+      }
+      if (req.method === 'HEAD') {
+        return res.status(routeCheck.valid ? 200 : 404).set({ 'Content-Type': 'text/html; charset=UTF-8' }).end();
       }
       const rawHtml = fs.readFileSync(path.join(__dirname, 'dist', 'index.html'), 'utf-8');
       const html = injectRouteSeoIntoHtml(
@@ -1149,43 +1203,40 @@ async function start() {
 
   server.listen(port, host, () => {
     console.log(`MultipleDarkNews Full-Stack Server running on http://${host}:${port}`);
-    // Automatically trigger instant bulk indexing & search engine pings for all 331+ tools in the background
-    setTimeout(async () => {
-      try {
-        const cleanDomain = 'https://tools.multipledarknews.com';
-        const entries = getSitemapEntries(cleanDomain);
-        const urls = entries.map((e) => e.loc);
-        const sitemapUrl = `${cleanDomain}/sitemap.xml`;
-        
-        console.log(`[Auto-Indexing] Automatically dispatching instant submission for all ${urls.length} tools to Google, Bing & IndexNow...`);
-        
-        // Ping Google
-        fetch(`https://www.google.com/ping?sitemap=${encodeURIComponent(sitemapUrl)}`, {
-          headers: { 'User-Agent': 'Mozilla/5.0 (compatible; MultipleDarkNewsAutoIndexer/1.0)' },
-        }).catch(() => {});
+    if (isProduction) {
+      setTimeout(async () => {
+        try {
+          const cleanDomain = 'https://tools.multipledarknews.com';
+          const entries = getSitemapEntries(cleanDomain, {
+            books: readServerBooksCatalog(),
+            customItems: readServerCustomSitemapItems(),
+          });
+          const urls = entries.map((e) => e.loc);
+          const sitemapUrl = `${cleanDomain}/sitemap.xml`;
 
-        // Ping Bing
-        fetch(`https://www.bing.com/ping?sitemap=${encodeURIComponent(sitemapUrl)}`, {
-          headers: { 'User-Agent': 'Mozilla/5.0 (compatible; MultipleDarkNewsAutoIndexer/1.0)' },
-        }).catch(() => {});
+          fetch(`https://www.google.com/ping?sitemap=${encodeURIComponent(sitemapUrl)}`, {
+            headers: { 'User-Agent': 'Mozilla/5.0 (compatible; MultipleDarkNewsAutoIndexer/1.0)' },
+          }).catch(() => {});
 
-        // IndexNow
-        fetch('https://api.indexnow.org/indexnow', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json; charset=utf-8' },
-          body: JSON.stringify({
-            host: new URL(cleanDomain).hostname,
-            key: 'mdn-indexnow-key-2026',
-            keyLocation: `${cleanDomain}/mdn-indexnow-key-2026.txt`,
-            urlList: urls,
-          }),
-        }).catch(() => {});
+          fetch(`https://www.bing.com/ping?sitemap=${encodeURIComponent(sitemapUrl)}`, {
+            headers: { 'User-Agent': 'Mozilla/5.0 (compatible; MultipleDarkNewsAutoIndexer/1.0)' },
+          }).catch(() => {});
 
-        console.log(`[Auto-Indexing] Successfully dispatched bulk indexing pings for all ${urls.length} tools.`);
-      } catch (err) {
-        console.warn('[Auto-Indexing] Background ping dispatch notice:', err);
-      }
-    }, 3000);
+          fetch('https://api.indexnow.org/indexnow', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json; charset=utf-8' },
+            body: JSON.stringify({
+              host: new URL(cleanDomain).hostname,
+              key: 'mdn-indexnow-key-2026',
+              keyLocation: `${cleanDomain}/mdn-indexnow-key-2026.txt`,
+              urlList: urls,
+            }),
+          }).catch(() => {});
+        } catch (err) {
+          console.warn('[Auto-Indexing] Background ping dispatch notice:', err);
+        }
+      }, 3000);
+    }
   });
 }
 
