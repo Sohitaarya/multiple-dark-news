@@ -261,7 +261,7 @@ export function readServerSellerConfigPublic(): SellerPaymentConfig {
   const stored = readJsonSafe<StoredSellerFile>(SELLER_JSON_PATH, DEFAULT_SELLER_CONFIG);
   return {
     payeeName: stored.payeeName || DEFAULT_SELLER_CONFIG.payeeName,
-    upiId: stored.upiId || '',
+    upiId: stored.upiId || DEFAULT_SELLER_CONFIG.upiId || '',
     globalPaymentLink: stored.globalPaymentLink || '',
     whatsappNumber: stored.whatsappNumber || '',
     supportEmail: stored.supportEmail || DEFAULT_SELLER_CONFIG.supportEmail,

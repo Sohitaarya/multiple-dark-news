@@ -11,7 +11,7 @@ import {
 } from './paymentGateways';
 import { BUILTIN_BOOKS_CATALOG } from '../data/booksCatalogData';
 
-test('getPublicGatewayStatus exposes only public keys and never leaks secrets', () => {
+test('getPublicGatewayStatus exposes only public keys, isLive flag, and never leaks secrets', () => {
   const status = getPublicGatewayStatus({
     razorpayKeyId: 'rzp_test_public123',
     razorpayKeySecret: 'super_secret_rzp',
@@ -19,12 +19,23 @@ test('getPublicGatewayStatus exposes only public keys and never leaks secrets', 
     stripeSecretKey: 'sk_test_super_secret',
   });
   assert.equal(status.razorpay.enabled, true);
+  assert.equal(status.razorpay.isLive, false);
   assert.equal(status.razorpay.keyId, 'rzp_test_public123');
   assert.equal(status.stripe.enabled, true);
+  assert.equal(status.stripe.isLive, false);
   assert.equal(status.stripe.publishableKey, 'pk_test_public123');
   const serialized = JSON.stringify(status);
   assert.equal(serialized.includes('super_secret_rzp'), false);
   assert.equal(serialized.includes('sk_test_super_secret'), false);
+
+  const liveStatus = getPublicGatewayStatus({
+    razorpayKeyId: 'rzp_live_public999',
+    razorpayKeySecret: 'live_secret_rzp',
+    stripePublishableKey: 'pk_live_public999',
+    stripeSecretKey: 'sk_live_secret',
+  });
+  assert.equal(liveStatus.razorpay.isLive, true);
+  assert.equal(liveStatus.stripe.isLive, true);
 });
 
 test('verifyRazorpayPaymentSignature validates authentic HMAC signatures and rejects tampering', async () => {

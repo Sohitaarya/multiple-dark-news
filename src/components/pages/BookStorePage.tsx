@@ -21,6 +21,7 @@ import {
   QrCode,
   Search,
   ShieldCheck,
+  Smartphone,
   Unlock,
   X,
 } from 'lucide-react';
@@ -94,8 +95,8 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
   const [sellerConfig, setSellerConfig] = useState<SellerPaymentConfig>(() => getSellerPaymentConfig());
   const [orders, setOrders] = useState<BookOrderRecord[]>(() => getBookOrders());
   const [gatewayStatus, setGatewayStatus] = useState<PublicGatewayStatus>({
-    razorpay: { enabled: false, keyId: '', region: 'India (UPI, Cards, Netbanking — INR ₹)' },
-    stripe: { enabled: false, publishableKey: '', region: 'Global / All Countries (Cards, Apple Pay, Google Pay)' },
+    razorpay: { enabled: false, isLive: false, keyId: '', region: 'India (UPI, Cards, Netbanking — INR ₹)' },
+    stripe: { enabled: false, isLive: false, publishableKey: '', region: 'Global / All Countries (Cards, Apple Pay, Google Pay)' },
   });
 
   // Storefront filters
@@ -110,7 +111,7 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
   const [checkoutBook, setCheckoutBook] = useState<BookDefinition | null>(null);
 
   // Checkout state
-  const [checkoutMethod, setCheckoutMethod] = useState<CheckoutTabMode>('RAZORPAY');
+  const [checkoutMethod, setCheckoutMethod] = useState<CheckoutTabMode>('UPI_UTR');
   const [stripeCurrency, setStripeCurrency] = useState<'USD' | 'INR'>('USD');
   const [stripeRedirectUrl, setStripeRedirectUrl] = useState<string>('');
   const [buyerName, setBuyerName] = useState('');
@@ -241,26 +242,26 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
     [books]
   );
 
-  // Generate scannable UPI QR whenever checkout modal opens for a paid book with UPI configured
-  useEffect(() => {
-    if (!checkoutBook || !sellerConfig.upiId) {
-      setUpiQrDataUrl('');
-      return;
-    }
-    const uri = buildUpiPaymentUri({
+  const upiPaymentUri = useMemo(() => {
+    if (!checkoutBook || !sellerConfig.upiId || checkoutBook.priceInr <= 0) return '';
+    return buildUpiPaymentUri({
       upiId: sellerConfig.upiId,
       payeeName: sellerConfig.payeeName,
       amountInr: checkoutBook.priceInr,
       note: `MDN ${checkoutBook.slug.slice(0, 28)}`,
     });
-    if (!uri) {
+  }, [checkoutBook, sellerConfig]);
+
+  // Generate scannable UPI QR whenever checkout modal opens for a paid book with UPI configured
+  useEffect(() => {
+    if (!upiPaymentUri) {
       setUpiQrDataUrl('');
       return;
     }
-    QRCode.toDataURL(uri, { width: 220, margin: 1, color: { dark: '#080808', light: '#ffffff' } })
+    QRCode.toDataURL(upiPaymentUri, { width: 220, margin: 1, color: { dark: '#080808', light: '#ffffff' } })
       .then(setUpiQrDataUrl)
       .catch(() => setUpiQrDataUrl(''));
-  }, [checkoutBook, sellerConfig]);
+  }, [upiPaymentUri]);
 
   const handleDownloadBookPdf = async (
     book: BookDefinition,
@@ -343,19 +344,21 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
     if (currency === 'USD' && gatewayStatus.stripe.enabled) {
       setCheckoutMethod('STRIPE');
       setStripeCurrency('USD');
+    } else if (gatewayStatus.razorpay.enabled && gatewayStatus.razorpay.isLive) {
+      setCheckoutMethod('RAZORPAY');
+    } else if (sellerConfig.upiId) {
+      setCheckoutMethod('UPI_UTR');
     } else if (gatewayStatus.razorpay.enabled) {
       setCheckoutMethod('RAZORPAY');
     } else if (gatewayStatus.stripe.enabled) {
       setCheckoutMethod('STRIPE');
       setStripeCurrency(currency === 'INR' ? 'INR' : 'USD');
-    } else if (sellerConfig.upiId) {
-      setCheckoutMethod('UPI_UTR');
     } else if (book.paymentLinkUrl || sellerConfig.globalPaymentLink) {
       setCheckoutMethod('PAYMENT_LINK');
     } else if (sellerConfig.hasAccessCode) {
       setCheckoutMethod('ACCESS_CODE');
     } else {
-      setCheckoutMethod('RAZORPAY');
+      setCheckoutMethod('UPI_UTR');
     }
 
     setCheckoutBook(book);
@@ -1464,7 +1467,22 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
               <form onSubmit={handleCheckoutVerifySubmit} className="space-y-4">
                 {/* Payment Method Switcher */}
                 <div className="flex flex-wrap gap-1.5 p-1 rounded-xl bg-[#0a0a0d] border border-[#22222a] text-[11px] font-bold">
-                  {gatewayStatus.razorpay.enabled && (
+                  {sellerConfig.upiId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCheckoutMethod('UPI_UTR');
+                        setCheckoutErrors([]);
+                      }}
+                      className={`flex-1 min-w-[125px] py-2 px-2.5 rounded-lg flex items-center justify-center gap-1.5 cursor-pointer ${
+                        checkoutMethod === 'UPI_UTR' ? 'bg-[#FF2638] text-white' : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      <QrCode className="w-3.5 h-3.5" />
+                      <span>India (UPI QR / App)</span>
+                    </button>
+                  )}
+                  {gatewayStatus.razorpay.enabled && (gatewayStatus.razorpay.isLive || !sellerConfig.upiId) && (
                     <button
                       type="button"
                       onClick={() => {
@@ -1492,18 +1510,6 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
                     >
                       <Globe className="w-3.5 h-3.5" />
                       <span>Global (Stripe)</span>
-                    </button>
-                  )}
-                  {sellerConfig.upiId && (
-                    <button
-                      type="button"
-                      onClick={() => setCheckoutMethod('UPI_UTR')}
-                      className={`flex-1 min-w-[90px] py-2 px-2 rounded-lg flex items-center justify-center gap-1 cursor-pointer ${
-                        checkoutMethod === 'UPI_UTR' ? 'bg-[#FF2638] text-white' : 'text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      <QrCode className="w-3.5 h-3.5" />
-                      <span>UPI QR</span>
                     </button>
                   )}
                   {activePaymentLink && (
@@ -1601,11 +1607,11 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
                         <img src={upiQrDataUrl} alt="UPI Payment QR" className="w-32 h-32" />
                       </div>
                     )}
-                    <div className="space-y-2 text-xs min-w-0 flex-1">
-                      <div className="font-bold text-white">Scan QR with GPay, PhonePe, or Paytm</div>
+                    <div className="space-y-2.5 text-xs min-w-0 flex-1 w-full">
+                      <div className="font-bold text-white">Pay via GPay, PhonePe, Paytm or Any UPI App</div>
                       <div className="text-slate-400">
-                        Pay <strong className="text-white">₹{checkoutBook.priceInr}</strong> to{' '}
-                        <span className="text-slate-200">{sellerConfig.payeeName}</span>
+                        Pay <strong className="text-emerald-400">₹{checkoutBook.priceInr}</strong> directly to{' '}
+                        <span className="text-slate-200 font-semibold">{sellerConfig.payeeName}</span>
                       </div>
                       <div className="flex items-center gap-2 bg-[#0c0c10] border border-[#24242c] px-2.5 py-1.5 rounded-lg font-mono text-[11px] text-amber-300">
                         <span className="truncate">{sellerConfig.upiId}</span>
@@ -1622,8 +1628,17 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
                           {copiedUpi ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                         </button>
                       </div>
-                      <p className="text-[11px] text-slate-400">
-                        After paying, enter your 12-digit UPI UTR / Reference Number below to download immediately.
+                      {upiPaymentUri && (
+                        <a
+                          href={upiPaymentUri}
+                          className="w-full py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] flex items-center justify-center gap-1.5 transition-colors"
+                        >
+                          <Smartphone className="w-3.5 h-3.5 shrink-0" />
+                          <span>Open UPI App to Pay ₹{checkoutBook.priceInr}</span>
+                        </a>
+                      )}
+                      <p className="text-[11px] text-slate-400 leading-relaxed">
+                        After paying ₹{checkoutBook.priceInr}, paste your 12-digit UPI UTR / Reference ID below to unlock &amp; download the full PDF immediately.
                       </p>
                     </div>
                   </div>

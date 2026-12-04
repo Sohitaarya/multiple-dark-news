@@ -18,11 +18,13 @@ export interface PaymentGatewayRuntimeConfig {
 export interface PublicGatewayStatus {
   razorpay: {
     enabled: boolean;
+    isLive: boolean;
     keyId: string;
     region: string;
   };
   stripe: {
     enabled: boolean;
+    isLive: boolean;
     publishableKey: string;
     region: string;
   };
@@ -37,11 +39,13 @@ export function getPublicGatewayStatus(cfg: PaymentGatewayRuntimeConfig): Public
   return {
     razorpay: {
       enabled: Boolean(rzpId && rzpSecret),
+      isLive: rzpId.startsWith('rzp_live_'),
       keyId: rzpId && rzpSecret ? rzpId : '',
       region: 'India (UPI, Cards, Netbanking, Wallets — INR ₹)',
     },
     stripe: {
       enabled: Boolean(stripePub && stripeSec),
+      isLive: stripePub.startsWith('pk_live_'),
       publishableKey: stripePub && stripeSec ? stripePub : '',
       region: 'Global / All Countries (Cards, Apple Pay, Google Pay)',
     },

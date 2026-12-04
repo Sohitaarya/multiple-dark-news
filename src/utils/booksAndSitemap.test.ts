@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   BUILTIN_BOOKS_CATALOG,
+  DEFAULT_SELLER_CONFIG,
   buildUpiPaymentUri,
   filterAndSortBooks,
   formatBookPrice,
@@ -16,6 +17,7 @@ import { generateBookPdfBytes } from './pdfBookGenerator';
 
 test('booksCatalogData formats prices, builds UPI URIs, and filters cleanly', () => {
   assert.ok(BUILTIN_BOOKS_CATALOG.length >= 4);
+  assert.equal(DEFAULT_SELLER_CONFIG.upiId, '9006404406-efed@ibl');
   const freeBook = BUILTIN_BOOKS_CATALOG.find((b) => b.priceInr === 0);
   assert.ok(freeBook, 'Should include at least one Free PDF book');
   assert.equal(formatBookPrice(freeBook!, 'INR').isFree, true);
@@ -26,14 +28,14 @@ test('booksCatalogData formats prices, builds UPI URIs, and filters cleanly', ()
   assert.ok(paidBooks.every((b) => b.priceInr > 0));
 
   const uri = buildUpiPaymentUri({
-    upiId: 'sohit@okicici',
-    payeeName: 'Sohit Aarya',
-    amountInr: 199,
+    upiId: DEFAULT_SELLER_CONFIG.upiId,
+    payeeName: DEFAULT_SELLER_CONFIG.payeeName,
+    amountInr: 49,
     note: 'Book Order',
   });
   assert.ok(uri.startsWith('upi://pay?'));
-  assert.ok(uri.includes('pa=sohit%40okicici'));
-  assert.ok(uri.includes('am=199.00'));
+  assert.ok(uri.includes('pa=9006404406-efed%40ibl'));
+  assert.ok(uri.includes('am=49.00'));
 });
 
 test('validateOrderVerification and validateNewBookInput enforce required fields', () => {

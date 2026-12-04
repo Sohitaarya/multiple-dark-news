@@ -93,8 +93,8 @@ export const COVER_PRESETS: Array<{ id: string; label: string; url: string }> = 
 ];
 
 export const DEFAULT_SELLER_CONFIG: SellerPaymentConfig = {
-  payeeName: 'Sohit Aarya — MultipleDarkNews',
-  upiId: '',
+  payeeName: 'Sohit Aarya',
+  upiId: '9006404406-efed@ibl',
   globalPaymentLink: '',
   whatsappNumber: '',
   supportEmail: 'contact@multipledarknews.com',
