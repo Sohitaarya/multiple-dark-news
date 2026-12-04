@@ -64,6 +64,7 @@ export interface BookDefinition {
 export interface SellerPaymentConfig {
   payeeName: string;
   upiId: string;
+  upiQrImageUrl?: string;
   globalPaymentLink: string;
   whatsappNumber: string;
   supportEmail: string;
@@ -93,8 +94,9 @@ export const COVER_PRESETS: Array<{ id: string; label: string; url: string }> = 
 ];
 
 export const DEFAULT_SELLER_CONFIG: SellerPaymentConfig = {
-  payeeName: 'Sohit Aarya',
+  payeeName: 'Sohit Kumar',
   upiId: '9006404406-efed@ibl',
+  upiQrImageUrl: '/assets/aistudio/AccountQRCodeBank_Of_Baroda_-_3120_DARK_THEME_7257714a.png',
   globalPaymentLink: '',
   whatsappNumber: '',
   supportEmail: 'contact@multipledarknews.com',

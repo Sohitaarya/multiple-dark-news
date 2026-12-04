@@ -200,6 +200,7 @@ export async function saveSellerPaymentConfig(
       const clean: SellerPaymentConfig = {
         payeeName: cfg.payeeName.trim() || DEFAULT_SELLER_CONFIG.payeeName,
         upiId: cfg.upiId.trim(),
+        upiQrImageUrl: cfg.upiQrImageUrl?.trim() || DEFAULT_SELLER_CONFIG.upiQrImageUrl,
         globalPaymentLink: cfg.globalPaymentLink.trim(),
         whatsappNumber: cfg.whatsappNumber.replace(/[^0-9]/g, ''),
         supportEmail: cfg.supportEmail.trim() || DEFAULT_SELLER_CONFIG.supportEmail,

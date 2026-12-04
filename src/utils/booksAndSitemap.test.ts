@@ -18,6 +18,10 @@ import { generateBookPdfBytes } from './pdfBookGenerator';
 test('booksCatalogData formats prices, builds UPI URIs, and filters cleanly', () => {
   assert.ok(BUILTIN_BOOKS_CATALOG.length >= 4);
   assert.equal(DEFAULT_SELLER_CONFIG.upiId, '9006404406-efed@ibl');
+  assert.equal(
+    DEFAULT_SELLER_CONFIG.upiQrImageUrl,
+    '/assets/aistudio/AccountQRCodeBank_Of_Baroda_-_3120_DARK_THEME_7257714a.png'
+  );
   const freeBook = BUILTIN_BOOKS_CATALOG.find((b) => b.priceInr === 0);
   assert.ok(freeBook, 'Should include at least one Free PDF book');
   assert.equal(formatBookPrice(freeBook!, 'INR').isFree, true);

@@ -262,6 +262,7 @@ export function readServerSellerConfigPublic(): SellerPaymentConfig {
   return {
     payeeName: stored.payeeName || DEFAULT_SELLER_CONFIG.payeeName,
     upiId: stored.upiId || DEFAULT_SELLER_CONFIG.upiId || '',
+    upiQrImageUrl: stored.upiQrImageUrl || DEFAULT_SELLER_CONFIG.upiQrImageUrl || '',
     globalPaymentLink: stored.globalPaymentLink || '',
     whatsappNumber: stored.whatsappNumber || '',
     supportEmail: stored.supportEmail || DEFAULT_SELLER_CONFIG.supportEmail,
@@ -274,6 +275,7 @@ export function saveServerSellerConfig(cfg: SellerPaymentConfig, newAccessCode?:
   const next: StoredSellerFile = {
     payeeName: (cfg.payeeName || '').trim() || DEFAULT_SELLER_CONFIG.payeeName,
     upiId: (cfg.upiId || '').trim(),
+    upiQrImageUrl: (cfg.upiQrImageUrl || '').trim() || DEFAULT_SELLER_CONFIG.upiQrImageUrl,
     globalPaymentLink: (cfg.globalPaymentLink || '').trim(),
     whatsappNumber: (cfg.whatsappNumber || '').replace(/[^0-9]/g, ''),
     supportEmail: (cfg.supportEmail || '').trim() || DEFAULT_SELLER_CONFIG.supportEmail,
