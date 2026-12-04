@@ -42,6 +42,14 @@ import {
   verifyServerBookAccessCode,
 } from './src/utils/serverBookStore';
 import {
+  PaymentGatewayRuntimeConfig,
+  createRazorpayOrderServer,
+  createStripeCheckoutSessionServer,
+  getPublicGatewayStatus,
+  verifyRazorpayPaymentServer,
+  verifyStripeCheckoutSessionServer,
+} from './src/utils/paymentGateways';
+import {
   buildPinterestAuthUrlServer,
   extractAmazonProductServer,
   handlePinterestBoardsListServer,
@@ -936,6 +944,82 @@ app.get('/api/books/:slug/pdf', (req, res) => {
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `attachment; filename="${sanitizeBookSlug(book.slug)}.pdf"`);
   return res.send(bytes);
+});
+
+function getPaymentGatewayRuntimeConfig(): PaymentGatewayRuntimeConfig {
+  return {
+    stripePublishableKey: process.env.STRIPE_PUBLISHABLE_KEY,
+    stripeSecretKey: process.env.STRIPE_SECRET_KEY,
+    razorpayKeyId: process.env.RAZORPAY_KEY_ID,
+    razorpayKeySecret: process.env.RAZORPAY_KEY_SECRET,
+    sessionSecret: process.env.SESSION_SECRET,
+    appUrl: process.env.APP_URL,
+  };
+}
+
+app.get('/api/books/payment-gateways', (_req, res) => {
+  return res.json({
+    success: true,
+    gateways: getPublicGatewayStatus(getPaymentGatewayRuntimeConfig()),
+  });
+});
+
+app.post('/api/payments/razorpay/create-order', async (req, res) => {
+  const { bookId, buyerName, buyerEmail } = req.body || {};
+  const books = readServerBooksCatalog();
+  const book = books.find((b) => b.id === bookId || sanitizeBookSlug(b.slug) === sanitizeBookSlug(String(bookId || '')));
+  if (!book || !book.published) {
+    return res.status(404).json({ success: false, error: 'Selected book was not found.' });
+  }
+  const result = await createRazorpayOrderServer(getPaymentGatewayRuntimeConfig(), book, {
+    buyerName,
+    buyerEmail,
+  });
+  return res.status(result.status).json(result.body);
+});
+
+app.post('/api/payments/razorpay/verify', async (req, res) => {
+  const { bookId, buyerName, buyerEmail, razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body || {};
+  const books = readServerBooksCatalog();
+  const book = books.find((b) => b.id === bookId || sanitizeBookSlug(b.slug) === sanitizeBookSlug(String(bookId || '')));
+  if (!book || !book.published) {
+    return res.status(404).json({ success: false, error: 'Selected book was not found.' });
+  }
+  const result = await verifyRazorpayPaymentServer(
+    getPaymentGatewayRuntimeConfig(),
+    book,
+    { buyerName, buyerEmail, razorpay_order_id, razorpay_payment_id, razorpay_signature },
+    (bId, oId) => issueBookDownloadToken(bId, oId)
+  );
+  return res.status(result.status).json(result.body);
+});
+
+app.post('/api/payments/stripe/create-session', async (req, res) => {
+  const { bookId, buyerName, buyerEmail, currency } = req.body || {};
+  const books = readServerBooksCatalog();
+  const book = books.find((b) => b.id === bookId || sanitizeBookSlug(b.slug) === sanitizeBookSlug(String(bookId || '')));
+  if (!book || !book.published) {
+    return res.status(404).json({ success: false, error: 'Selected book was not found.' });
+  }
+  const result = await createStripeCheckoutSessionServer(
+    getPaymentGatewayRuntimeConfig(),
+    book,
+    { buyerName, buyerEmail, currency },
+    getExpressRequestOrigin(req)
+  );
+  return res.status(result.status).json(result.body);
+});
+
+app.post('/api/payments/stripe/verify', async (req, res) => {
+  const { sessionId } = req.body || {};
+  const books = readServerBooksCatalog();
+  const result = await verifyStripeCheckoutSessionServer(
+    getPaymentGatewayRuntimeConfig(),
+    books,
+    String(sessionId || ''),
+    (bId, oId) => issueBookDownloadToken(bId, oId)
+  );
+  return res.status(result.status).json(result.body);
 });
 
 // 8. Amazon Affiliate Product Extractor & Image Proxy + Multi-User Pinterest API v5 OAuth

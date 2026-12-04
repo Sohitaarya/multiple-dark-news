@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   ArrowLeft,
@@ -7,10 +7,12 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  CreditCard,
   Download,
   ExternalLink,
   Eye,
   FileText,
+  Globe,
   KeyRound,
   Library,
   Lock,
@@ -50,6 +52,37 @@ import {
   verifySellerAccessCode,
 } from '../../services/booksStoreService';
 import { generateBookPdfBytes, triggerPdfDownload } from '../../utils/pdfBookGenerator';
+import type { PublicGatewayStatus } from '../../utils/paymentGateways';
+
+declare global {
+  interface Window {
+    Razorpay?: new (options: Record<string, unknown>) => {
+      open: () => void;
+      on: (event: string, cb: (res: any) => void) => void;
+    };
+  }
+}
+
+type CheckoutTabMode = 'RAZORPAY' | 'STRIPE' | PaymentMethodKind;
+
+function loadRazorpayCheckoutScript(): Promise<boolean> {
+  if (typeof window === 'undefined') return Promise.resolve(false);
+  if (window.Razorpay) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const existing = document.querySelector('script[src="https://checkout.razorpay.com/v1/checkout.js"]');
+    if (existing) {
+      existing.addEventListener('load', () => resolve(Boolean(window.Razorpay)));
+      existing.addEventListener('error', () => resolve(false));
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
+    script.onload = () => resolve(Boolean(window.Razorpay));
+    script.onerror = () => resolve(false);
+    document.head.appendChild(script);
+  });
+}
 
 interface BookStorePageProps {
   selectedBookSlug?: string;
@@ -60,6 +93,10 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
   const [books, setBooks] = useState<BookDefinition[]>(() => getBooksCatalog());
   const [sellerConfig, setSellerConfig] = useState<SellerPaymentConfig>(() => getSellerPaymentConfig());
   const [orders, setOrders] = useState<BookOrderRecord[]>(() => getBookOrders());
+  const [gatewayStatus, setGatewayStatus] = useState<PublicGatewayStatus>({
+    razorpay: { enabled: false, keyId: '', region: 'India (UPI, Cards, Netbanking — INR ₹)' },
+    stripe: { enabled: false, publishableKey: '', region: 'Global / All Countries (Cards, Apple Pay, Google Pay)' },
+  });
 
   // Storefront filters
   const [query, setQuery] = useState('');
@@ -73,7 +110,9 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
   const [checkoutBook, setCheckoutBook] = useState<BookDefinition | null>(null);
 
   // Checkout state
-  const [checkoutMethod, setCheckoutMethod] = useState<PaymentMethodKind>('UPI_UTR');
+  const [checkoutMethod, setCheckoutMethod] = useState<CheckoutTabMode>('RAZORPAY');
+  const [stripeCurrency, setStripeCurrency] = useState<'USD' | 'INR'>('USD');
+  const [stripeRedirectUrl, setStripeRedirectUrl] = useState<string>('');
   const [buyerName, setBuyerName] = useState('');
   const [buyerEmail, setBuyerEmail] = useState('');
   const [referenceCode, setReferenceCode] = useState('');
@@ -85,7 +124,7 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
-  // Merge server catalog + seller config if backend is active
+  // Merge server catalog, seller config & active payment gateways (Razorpay + Stripe)
   useEffect(() => {
     let active = true;
     fetchServerBooksCatalog().then((serverBooks) => {
@@ -113,13 +152,79 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
         }));
       })
       .catch(() => {
-        // Worker / offline fallback uses local seller config
+        // Fallback to local seller config
+      });
+
+    fetch('/api/books/payment-gateways')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { success?: boolean; gateways?: PublicGatewayStatus } | null) => {
+        if (!active || !data?.success || !data.gateways) return;
+        setGatewayStatus(data.gateways);
+      })
+      .catch(() => {
+        // Gateway status optional fallback
       });
 
     return () => {
       active = false;
     };
   }, []);
+
+  // Verify returning Stripe Checkout Session automatically
+  const stripeVerifiedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const sp = new URLSearchParams(window.location.search);
+    const sessionId = sp.get('stripe_session_id');
+    const cancelled = sp.get('stripe_cancelled');
+
+    if (cancelled === '1') {
+      setStatusMessage('Stripe checkout was cancelled. You can preview a sample or try again anytime.');
+      window.history.replaceState({}, '', window.location.pathname);
+      return;
+    }
+
+    if (!sessionId || !/^cs_(test|live)_[A-Za-z0-9]+$/.test(sessionId)) return;
+    if (stripeVerifiedRef.current === sessionId) return;
+    stripeVerifiedRef.current = sessionId;
+
+    let active = true;
+    setStatusMessage('Verifying Stripe payment confirmation...');
+    fetch('/api/payments/stripe/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId }),
+    })
+      .then(async (r) => ({ ok: r.ok, data: await r.json().catch(() => ({})) }))
+      .then(({ ok, data }: { ok: boolean; data: { success?: boolean; order?: BookOrderRecord; downloadToken?: string; error?: string } }) => {
+        if (!active) return;
+        window.history.replaceState({}, '', window.location.pathname);
+        if (!ok || !data.success || !data.order) {
+          setStatusMessage(data.error || 'Could not confirm Stripe payment yet.');
+          return;
+        }
+        const matched = books.find((b) => b.id === data.order?.bookId) || books[0];
+        const saved = recordBookOrder({
+          book: matched,
+          buyerName: data.order.buyerName,
+          buyerEmail: data.order.buyerEmail,
+          paymentMethod: 'PAYMENT_LINK',
+          referenceCode: data.order.referenceCode,
+          amountLabel: data.order.amountLabel,
+        });
+        setOrders(getBookOrders());
+        setCheckoutBook(matched);
+        setLatestOrder({ order: saved, downloadToken: data.downloadToken });
+        setStatusMessage(`Payment verified via Stripe! "${matched.title}" is now unlocked for instant download.`);
+      })
+      .catch(() => {
+        if (active) setStatusMessage('Network error while verifying Stripe payment.');
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [books]);
 
   const selectedBook = useMemo(() => {
     if (!selectedBookSlug) return undefined;
@@ -219,6 +324,7 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
     setCheckoutErrors([]);
     setLatestOrder(null);
     setReferenceCode('');
+    setStripeRedirectUrl('');
     const isFree = book.priceInr <= 0 && book.priceUsd <= 0;
     if (isFree) {
       const order = recordBookOrder({
@@ -234,17 +340,216 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
       return;
     }
 
-    if (sellerConfig.upiId) setCheckoutMethod('UPI_UTR');
-    else if (book.paymentLinkUrl || sellerConfig.globalPaymentLink) setCheckoutMethod('PAYMENT_LINK');
-    else if (sellerConfig.hasAccessCode) setCheckoutMethod('ACCESS_CODE');
-    else setCheckoutMethod('UPI_UTR');
+    if (currency === 'USD' && gatewayStatus.stripe.enabled) {
+      setCheckoutMethod('STRIPE');
+      setStripeCurrency('USD');
+    } else if (gatewayStatus.razorpay.enabled) {
+      setCheckoutMethod('RAZORPAY');
+    } else if (gatewayStatus.stripe.enabled) {
+      setCheckoutMethod('STRIPE');
+      setStripeCurrency(currency === 'INR' ? 'INR' : 'USD');
+    } else if (sellerConfig.upiId) {
+      setCheckoutMethod('UPI_UTR');
+    } else if (book.paymentLinkUrl || sellerConfig.globalPaymentLink) {
+      setCheckoutMethod('PAYMENT_LINK');
+    } else if (sellerConfig.hasAccessCode) {
+      setCheckoutMethod('ACCESS_CODE');
+    } else {
+      setCheckoutMethod('RAZORPAY');
+    }
 
     setCheckoutBook(book);
+  };
+
+  const handleRazorpayPay = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!checkoutBook) return;
+    setCheckoutErrors([]);
+
+    const trimmedName = buyerName.trim();
+    const trimmedEmail = buyerEmail.trim().toLowerCase();
+    const errs: string[] = [];
+    if (trimmedName.length < 2) errs.push('Please enter your full name.');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) errs.push('Please enter a valid email address.');
+    if (errs.length > 0) {
+      setCheckoutErrors(errs);
+      return;
+    }
+
+    setCheckoutBusy(true);
+    try {
+      const [scriptLoaded, orderRes] = await Promise.all([
+        loadRazorpayCheckoutScript(),
+        fetch('/api/payments/razorpay/create-order', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            bookId: checkoutBook.id,
+            buyerName: trimmedName,
+            buyerEmail: trimmedEmail,
+          }),
+        }),
+      ]);
+
+      const orderData = (await orderRes.json().catch(() => ({}))) as {
+        success?: boolean;
+        keyId?: string;
+        orderId?: string;
+        amount?: number;
+        currency?: string;
+        error?: string;
+        errors?: string[];
+      };
+
+      if (!orderRes.ok || !orderData.success || !orderData.orderId || !orderData.keyId) {
+        setCheckoutErrors(orderData.errors || [orderData.error || 'Could not initiate Razorpay checkout.']);
+        setCheckoutBusy(false);
+        return;
+      }
+
+      if (!scriptLoaded || !window.Razorpay) {
+        setCheckoutErrors(['Unable to load Razorpay Checkout SDK. Please allow checkout.razorpay.com and try again.']);
+        setCheckoutBusy(false);
+        return;
+      }
+
+      const rzp = new window.Razorpay({
+        key: orderData.keyId,
+        amount: orderData.amount,
+        currency: orderData.currency || 'INR',
+        name: 'MultipleDarkNews Digital Store',
+        description: checkoutBook.title.slice(0, 100),
+        order_id: orderData.orderId,
+        prefill: {
+          name: trimmedName,
+          email: trimmedEmail,
+        },
+        theme: { color: '#FF2638' },
+        modal: {
+          ondismiss: () => setCheckoutBusy(false),
+        },
+        handler: async (resp: {
+          razorpay_order_id?: string;
+          razorpay_payment_id?: string;
+          razorpay_signature?: string;
+        }) => {
+          try {
+            const verifyRes = await fetch('/api/payments/razorpay/verify', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                bookId: checkoutBook.id,
+                buyerName: trimmedName,
+                buyerEmail: trimmedEmail,
+                razorpay_order_id: resp.razorpay_order_id,
+                razorpay_payment_id: resp.razorpay_payment_id,
+                razorpay_signature: resp.razorpay_signature,
+              }),
+            });
+            const verifyData = (await verifyRes.json().catch(() => ({}))) as {
+              success?: boolean;
+              order?: BookOrderRecord;
+              downloadToken?: string;
+              error?: string;
+            };
+            if (!verifyRes.ok || !verifyData.success || !verifyData.order) {
+              setCheckoutErrors([verifyData.error || 'Razorpay payment verification failed.']);
+              return;
+            }
+            const saved = recordBookOrder({
+              book: checkoutBook,
+              buyerName: verifyData.order.buyerName,
+              buyerEmail: verifyData.order.buyerEmail,
+              paymentMethod: 'PAYMENT_LINK',
+              referenceCode: verifyData.order.referenceCode,
+              amountLabel: verifyData.order.amountLabel,
+            });
+            setOrders(getBookOrders());
+            setLatestOrder({ order: saved, downloadToken: verifyData.downloadToken });
+          } finally {
+            setCheckoutBusy(false);
+          }
+        },
+      });
+      rzp.on('payment.failed', (failEvent: { error?: { description?: string } }) => {
+        setCheckoutErrors([failEvent?.error?.description || 'Payment failed inside Razorpay. Please retry.']);
+        setCheckoutBusy(false);
+      });
+      rzp.open();
+    } catch (err: any) {
+      setCheckoutErrors([err?.message || 'Razorpay checkout failed to start.']);
+      setCheckoutBusy(false);
+    }
+  };
+
+  const handleStripeCheckout = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!checkoutBook) return;
+    setCheckoutErrors([]);
+    setStripeRedirectUrl('');
+
+    const trimmedName = buyerName.trim();
+    const trimmedEmail = buyerEmail.trim().toLowerCase();
+    const errs: string[] = [];
+    if (trimmedName.length < 2) errs.push('Please enter your full name.');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) errs.push('Please enter a valid email address.');
+    if (errs.length > 0) {
+      setCheckoutErrors(errs);
+      return;
+    }
+
+    setCheckoutBusy(true);
+    try {
+      const res = await fetch('/api/payments/stripe/create-session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          bookId: checkoutBook.id,
+          buyerName: trimmedName,
+          buyerEmail: trimmedEmail,
+          currency: stripeCurrency,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        checkoutUrl?: string;
+        error?: string;
+        errors?: string[];
+      };
+
+      if (!res.ok || !data.success || !data.checkoutUrl) {
+        setCheckoutErrors(data.errors || [data.error || 'Could not start Stripe Checkout session.']);
+        return;
+      }
+
+      setStripeRedirectUrl(data.checkoutUrl);
+      if (window.top && window.top !== window) {
+        try {
+          window.top.location.href = data.checkoutUrl;
+        } catch {
+          // Cross-origin preview iframe blocks top navigation; backup button is shown below
+        }
+      } else {
+        window.location.assign(data.checkoutUrl);
+      }
+    } catch (err: any) {
+      setCheckoutErrors([err?.message || 'Network error while connecting to Stripe.']);
+    } finally {
+      setCheckoutBusy(false);
+    }
   };
 
   const handleCheckoutVerifySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!checkoutBook) return;
+    if (checkoutMethod === 'RAZORPAY') {
+      await handleRazorpayPay(e);
+      return;
+    }
+    if (checkoutMethod === 'STRIPE') {
+      await handleStripeCheckout(e);
+      return;
+    }
     setCheckoutErrors([]);
 
     const check = validateOrderVerification({
@@ -328,7 +633,11 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
 
   const activePaymentLink = checkoutBook?.paymentLinkUrl || sellerConfig.globalPaymentLink;
   const hasDirectDigitalGateway = Boolean(
-    sellerConfig.upiId || activePaymentLink || sellerConfig.hasAccessCode
+    gatewayStatus.razorpay.enabled ||
+      gatewayStatus.stripe.enabled ||
+      sellerConfig.upiId ||
+      activePaymentLink ||
+      sellerConfig.hasAccessCode
   );
 
   return (
@@ -1097,8 +1406,8 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
                     Direct UPI / Gateway Checkout Not Yet Configured by Seller
                   </div>
                   <p>
-                    The site owner has not added a UPI ID or Razorpay link yet in the Admin Portal. You can download
-                    the Free Sample PDF right now or request direct UPI purchase via WhatsApp / Email below.
+                    Online gateway secrets (Razorpay / Stripe) are not active in this runtime, and no manual UPI ID
+                    or payment link is saved yet. Download the Free Sample PDF or complete order via WhatsApp / Email below.
                   </p>
                 </div>
 
@@ -1151,15 +1460,45 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
                 </div>
               </div>
             ) : (
-              /* Real Seller-Configured UPI QR / Payment Link / Access Code Verification */
+              /* Real Gateway Checkout: Razorpay (India), Stripe (Global), UPI QR, Pay Link, Access Code */
               <form onSubmit={handleCheckoutVerifySubmit} className="space-y-4">
                 {/* Payment Method Switcher */}
-                <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#0a0a0d] border border-[#22222a] text-[11px] font-bold">
+                <div className="flex flex-wrap gap-1.5 p-1 rounded-xl bg-[#0a0a0d] border border-[#22222a] text-[11px] font-bold">
+                  {gatewayStatus.razorpay.enabled && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCheckoutMethod('RAZORPAY');
+                        setCheckoutErrors([]);
+                      }}
+                      className={`flex-1 min-w-[120px] py-2 px-2.5 rounded-lg flex items-center justify-center gap-1.5 cursor-pointer ${
+                        checkoutMethod === 'RAZORPAY' ? 'bg-[#FF2638] text-white' : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      <CreditCard className="w-3.5 h-3.5" />
+                      <span>India (Razorpay)</span>
+                    </button>
+                  )}
+                  {gatewayStatus.stripe.enabled && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCheckoutMethod('STRIPE');
+                        setCheckoutErrors([]);
+                      }}
+                      className={`flex-1 min-w-[120px] py-2 px-2.5 rounded-lg flex items-center justify-center gap-1.5 cursor-pointer ${
+                        checkoutMethod === 'STRIPE' ? 'bg-[#FF2638] text-white' : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      <Globe className="w-3.5 h-3.5" />
+                      <span>Global (Stripe)</span>
+                    </button>
+                  )}
                   {sellerConfig.upiId && (
                     <button
                       type="button"
                       onClick={() => setCheckoutMethod('UPI_UTR')}
-                      className={`py-2 px-2 rounded-lg flex items-center justify-center gap-1 cursor-pointer ${
+                      className={`flex-1 min-w-[90px] py-2 px-2 rounded-lg flex items-center justify-center gap-1 cursor-pointer ${
                         checkoutMethod === 'UPI_UTR' ? 'bg-[#FF2638] text-white' : 'text-slate-400 hover:text-white'
                       }`}
                     >
@@ -1171,7 +1510,7 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
                     <button
                       type="button"
                       onClick={() => setCheckoutMethod('PAYMENT_LINK')}
-                      className={`py-2 px-2 rounded-lg flex items-center justify-center gap-1 cursor-pointer ${
+                      className={`flex-1 min-w-[90px] py-2 px-2 rounded-lg flex items-center justify-center gap-1 cursor-pointer ${
                         checkoutMethod === 'PAYMENT_LINK'
                           ? 'bg-[#FF2638] text-white'
                           : 'text-slate-400 hover:text-white'
@@ -1185,7 +1524,7 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
                     <button
                       type="button"
                       onClick={() => setCheckoutMethod('ACCESS_CODE')}
-                      className={`py-2 px-2 rounded-lg flex items-center justify-center gap-1 cursor-pointer ${
+                      className={`flex-1 min-w-[80px] py-2 px-2 rounded-lg flex items-center justify-center gap-1 cursor-pointer ${
                         checkoutMethod === 'ACCESS_CODE'
                           ? 'bg-[#FF2638] text-white'
                           : 'text-slate-400 hover:text-white'
@@ -1198,6 +1537,63 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
                 </div>
 
                 {/* Method Instructions */}
+                {checkoutMethod === 'RAZORPAY' && (
+                  <div className="p-4 rounded-2xl bg-[#16161c] border border-[#282832] space-y-2 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-white">India Checkout — Razorpay</span>
+                      <span className="font-mono text-emerald-400 font-bold">
+                        ₹{checkoutBook.priceInr.toLocaleString('en-IN')} INR
+                      </span>
+                    </div>
+                    <p className="text-slate-400 leading-relaxed">
+                      Pay instantly via UPI (GPay, PhonePe, Paytm), Indian Debit/Credit Cards, Netbanking, or Wallets.
+                      Your full 145-page PDF unlocks right after payment verification.
+                    </p>
+                  </div>
+                )}
+
+                {checkoutMethod === 'STRIPE' && (
+                  <div className="p-4 rounded-2xl bg-[#16161c] border border-[#282832] space-y-3 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-white">All Countries — Stripe Checkout</span>
+                      <div className="inline-flex rounded-lg bg-[#0c0c10] border border-[#24242c] p-0.5 font-mono text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => setStripeCurrency('USD')}
+                          className={`px-2 py-1 rounded-md cursor-pointer ${
+                            stripeCurrency === 'USD' ? 'bg-slate-800 text-white font-bold' : 'text-slate-400'
+                          }`}
+                        >
+                          USD ${checkoutBook.priceUsd || Math.max(1, Math.round(checkoutBook.priceInr / 80))}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setStripeCurrency('INR')}
+                          className={`px-2 py-1 rounded-md cursor-pointer ${
+                            stripeCurrency === 'INR' ? 'bg-slate-800 text-white font-bold' : 'text-slate-400'
+                          }`}
+                        >
+                          INR ₹{checkoutBook.priceInr}
+                        </button>
+                      </div>
+                    </div>
+                    <p className="text-slate-400 leading-relaxed">
+                      Secure international card checkout (Visa, Mastercard, Amex, Apple Pay, Google Pay) supported across
+                      135+ countries worldwide.
+                    </p>
+                    {stripeRedirectUrl && (
+                      <a
+                        href={stripeRedirectUrl}
+                        target="_top"
+                        className="w-full py-2.5 px-4 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white font-black uppercase tracking-wider flex items-center justify-center gap-2"
+                      >
+                        <span>Continue to Stripe Checkout Page</span>
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    )}
+                  </div>
+                )}
+
                 {checkoutMethod === 'UPI_UTR' && sellerConfig.upiId && (
                   <div className="p-4 rounded-2xl bg-[#16161c] border border-[#282832] flex flex-col sm:flex-row items-center gap-4">
                     {upiQrDataUrl && (
@@ -1284,29 +1680,33 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
                   </div>
                 </div>
 
-                <div className="text-xs">
-                  <label className="block text-slate-300 font-semibold mb-1">
-                    {checkoutMethod === 'UPI_UTR'
-                      ? 'UPI Transaction / UTR Reference Number'
-                      : checkoutMethod === 'PAYMENT_LINK'
-                      ? 'Payment Order / Transaction ID'
-                      : 'Seller Unlock / Access Code'}
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={referenceCode}
-                    onChange={(e) => setReferenceCode(e.target.value)}
-                    placeholder={
-                      checkoutMethod === 'UPI_UTR'
-                        ? 'e.g. 432198765432'
+                {(checkoutMethod === 'UPI_UTR' ||
+                  checkoutMethod === 'PAYMENT_LINK' ||
+                  checkoutMethod === 'ACCESS_CODE') && (
+                  <div className="text-xs">
+                    <label className="block text-slate-300 font-semibold mb-1">
+                      {checkoutMethod === 'UPI_UTR'
+                        ? 'UPI Transaction / UTR Reference Number'
                         : checkoutMethod === 'PAYMENT_LINK'
-                        ? 'e.g. pay_Q1w2E3r4T5'
-                        : 'Enter unlock code'
-                    }
-                    className="w-full px-3 py-2 rounded-xl bg-[#0a0a0d] border border-[#282832] text-white font-mono"
-                  />
-                </div>
+                        ? 'Payment Order / Transaction ID'
+                        : 'Seller Unlock / Access Code'}
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={referenceCode}
+                      onChange={(e) => setReferenceCode(e.target.value)}
+                      placeholder={
+                        checkoutMethod === 'UPI_UTR'
+                          ? 'e.g. 432198765432'
+                          : checkoutMethod === 'PAYMENT_LINK'
+                          ? 'e.g. pay_Q1w2E3r4T5'
+                          : 'Enter unlock code'
+                      }
+                      className="w-full px-3 py-2 rounded-xl bg-[#0a0a0d] border border-[#282832] text-white font-mono"
+                    />
+                  </div>
+                )}
 
                 <button
                   type="submit"
@@ -1314,7 +1714,19 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
                   className="w-full py-3 rounded-xl bg-gradient-to-r from-[#FF2638] to-[#c81020] hover:from-[#ff3b4c] hover:to-[#e01426] text-white text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
                 >
                   <ShieldCheck className="w-4 h-4" />
-                  <span>{checkoutBusy ? 'Verifying...' : 'Verify & Unlock Full PDF'}</span>
+                  <span>
+                    {checkoutBusy
+                      ? 'Connecting Payment Gateway...'
+                      : checkoutMethod === 'RAZORPAY'
+                      ? `Pay ₹${checkoutBook.priceInr.toLocaleString('en-IN')} with Razorpay`
+                      : checkoutMethod === 'STRIPE'
+                      ? `Pay ${
+                          stripeCurrency === 'INR'
+                            ? `₹${checkoutBook.priceInr.toLocaleString('en-IN')}`
+                            : `$${checkoutBook.priceUsd || Math.max(1, Math.round(checkoutBook.priceInr / 80))}`
+                        } via Stripe (Global)`
+                      : 'Verify & Unlock Full PDF'}
+                  </span>
                 </button>
               </form>
             )}

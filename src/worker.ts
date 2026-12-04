@@ -23,6 +23,16 @@ import {
   validateOrderVerification,
 } from './data/booksCatalogData';
 import {
+  PaymentGatewayRuntimeConfig,
+  createRazorpayOrderServer,
+  createStripeCheckoutSessionServer,
+  getPublicGatewayStatus,
+  issueEdgeBookToken,
+  verifyEdgeBookToken,
+  verifyRazorpayPaymentServer,
+  verifyStripeCheckoutSessionServer,
+} from './utils/paymentGateways';
+import {
   buildPinterestAuthUrlServer,
   extractAmazonProductServer,
   handlePinterestBoardsListServer,
@@ -50,6 +60,21 @@ interface WorkerEnv {
   PINTEREST_CLIENT_SECRET?: string;
   SESSION_SECRET?: string;
   APP_URL?: string;
+  STRIPE_PUBLISHABLE_KEY?: string;
+  STRIPE_SECRET_KEY?: string;
+  RAZORPAY_KEY_ID?: string;
+  RAZORPAY_KEY_SECRET?: string;
+}
+
+function toPaymentConfig(env: WorkerEnv): PaymentGatewayRuntimeConfig {
+  return {
+    stripePublishableKey: env.STRIPE_PUBLISHABLE_KEY,
+    stripeSecretKey: env.STRIPE_SECRET_KEY,
+    razorpayKeyId: env.RAZORPAY_KEY_ID,
+    razorpayKeySecret: env.RAZORPAY_KEY_SECRET,
+    sessionSecret: env.SESSION_SECRET,
+    appUrl: env.APP_URL,
+  };
 }
 
 function toRuntimeConfig(env: WorkerEnv): PinterestRuntimeConfig {
@@ -298,6 +323,75 @@ export default {
     if (pathname === '/api/books/seller-config' && request.method === 'GET') {
       return jsonResponse({ success: true, config: DEFAULT_SELLER_CONFIG }, 200, request);
     }
+    if (pathname === '/api/books/payment-gateways' && request.method === 'GET') {
+      return jsonResponse({ success: true, gateways: getPublicGatewayStatus(toPaymentConfig(env)) }, 200, request);
+    }
+    if (pathname === '/api/payments/razorpay/create-order' && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as {
+        bookId?: string;
+        buyerName?: string;
+        buyerEmail?: string;
+      };
+      const book = BUILTIN_BOOKS_CATALOG.find(
+        (b) => b.id === body.bookId || sanitizeBookSlug(b.slug) === sanitizeBookSlug(String(body.bookId || ''))
+      );
+      if (!book || !book.published) {
+        return jsonResponse({ success: false, error: 'Selected book was not found.' }, 404, request);
+      }
+      const r = await createRazorpayOrderServer(toPaymentConfig(env), book, body);
+      return jsonResponse(r.body, r.status, request);
+    }
+    if (pathname === '/api/payments/razorpay/verify' && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as {
+        bookId?: string;
+        buyerName?: string;
+        buyerEmail?: string;
+        razorpay_order_id?: string;
+        razorpay_payment_id?: string;
+        razorpay_signature?: string;
+      };
+      const book = BUILTIN_BOOKS_CATALOG.find(
+        (b) => b.id === body.bookId || sanitizeBookSlug(b.slug) === sanitizeBookSlug(String(body.bookId || ''))
+      );
+      if (!book || !book.published) {
+        return jsonResponse({ success: false, error: 'Selected book was not found.' }, 404, request);
+      }
+      const signingSecret = env.SESSION_SECRET || 'mdn-books-edge-signing-key';
+      const r = await verifyRazorpayPaymentServer(
+        toPaymentConfig(env),
+        book,
+        body,
+        (bId, oId) => issueEdgeBookToken(bId, oId, signingSecret)
+      );
+      return jsonResponse(r.body, r.status, request);
+    }
+    if (pathname === '/api/payments/stripe/create-session' && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as {
+        bookId?: string;
+        buyerName?: string;
+        buyerEmail?: string;
+        currency?: string;
+      };
+      const book = BUILTIN_BOOKS_CATALOG.find(
+        (b) => b.id === body.bookId || sanitizeBookSlug(b.slug) === sanitizeBookSlug(String(body.bookId || ''))
+      );
+      if (!book || !book.published) {
+        return jsonResponse({ success: false, error: 'Selected book was not found.' }, 404, request);
+      }
+      const r = await createStripeCheckoutSessionServer(toPaymentConfig(env), book, body, url.origin);
+      return jsonResponse(r.body, r.status, request);
+    }
+    if (pathname === '/api/payments/stripe/verify' && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as { sessionId?: string };
+      const signingSecret = env.SESSION_SECRET || 'mdn-books-edge-signing-key';
+      const r = await verifyStripeCheckoutSessionServer(
+        toPaymentConfig(env),
+        BUILTIN_BOOKS_CATALOG,
+        String(body.sessionId || ''),
+        (bId, oId) => issueEdgeBookToken(bId, oId, signingSecret)
+      );
+      return jsonResponse(r.body, r.status, request);
+    }
     if (pathname === '/api/books/checkout' && request.method === 'POST') {
       const body = (await request.json().catch(() => ({}))) as {
         bookId?: string;
@@ -325,19 +419,7 @@ export default {
       }
       const orderId = `MDN-BK-${Date.now().toString(36).toUpperCase()}`;
       const secretText = env.SESSION_SECRET || 'mdn-books-edge-signing-key';
-      const payload = btoa(JSON.stringify({ bookId: book.id, orderId, exp: Date.now() + 7 * 24 * 60 * 60 * 1000 }));
-      const key = await crypto.subtle.importKey(
-        'raw',
-        new TextEncoder().encode(secretText),
-        { name: 'HMAC', hash: 'SHA-256' },
-        false,
-        ['sign']
-      );
-      const sigBuf = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payload));
-      const sigHex = Array.from(new Uint8Array(sigBuf))
-        .map((b) => b.toString(16).padStart(2, '0'))
-        .join('');
-      const downloadToken = `${payload}.${sigHex}`;
+      const downloadToken = await issueEdgeBookToken(book.id, orderId, secretText);
       return jsonResponse(
         {
           success: true,
@@ -369,31 +451,9 @@ export default {
       if (parts[1] === 'pdf') {
         const isFree = matched.priceInr <= 0 && matched.priceUsd <= 0;
         const tokenParam = url.searchParams.get('token') || '';
-        let tokenValid = false;
-        if (tokenParam.includes('.')) {
-          try {
-            const [payload, sigHex] = tokenParam.split('.');
-            const secretText = env.SESSION_SECRET || 'mdn-books-edge-signing-key';
-            const key = await crypto.subtle.importKey(
-              'raw',
-              new TextEncoder().encode(secretText),
-              { name: 'HMAC', hash: 'SHA-256' },
-              false,
-              ['verify']
-            );
-            const sigBytes = new Uint8Array(
-              (sigHex.match(/.{1,2}/g) || []).map((hex) => parseInt(hex, 16))
-            );
-            const verified = await crypto.subtle.verify('HMAC', key, sigBytes, new TextEncoder().encode(payload));
-            if (verified) {
-              const parsed = JSON.parse(atob(payload)) as { bookId?: string; exp?: number };
-              tokenValid = parsed.bookId === matched.id && typeof parsed.exp === 'number' && parsed.exp > Date.now();
-            }
-          } catch {
-            tokenValid = false;
-          }
-        }
-        if (!isFree && !tokenValid) {
+        const secretText = env.SESSION_SECRET || 'mdn-books-edge-signing-key';
+        const tokenValid = isFree || (await verifyEdgeBookToken(tokenParam, matched.id, secretText));
+        if (!tokenValid) {
           return jsonResponse({ success: false, error: 'Valid purchase token required to download paid PDF.' }, 403, request);
         }
         if (!matched.sourcePdfUrl) {
