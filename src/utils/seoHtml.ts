@@ -4,6 +4,8 @@ import { BUILTIN_BOOKS_CATALOG, BookDefinition, getBookBySlugFromList } from '..
 import { ToolCategory } from '../types/tools';
 import { RouteMatch } from './routing';
 
+import { CustomSitemapItem, normalizeSitemapPath } from '../services/dynamicSitemapStore';
+
 export interface RouteSeoMeta {
   title: string;
   description: string;
@@ -17,7 +19,39 @@ export interface RouteSeoMeta {
 
 const BASE_ORIGIN = 'https://tools.multipledarknews.com';
 
-export function resolveRouteSeoMeta(match: RouteMatch, booksList: BookDefinition[] = BUILTIN_BOOKS_CATALOG): RouteSeoMeta {
+export function resolveRouteSeoMeta(
+  match: RouteMatch,
+  booksList: BookDefinition[] = BUILTIN_BOOKS_CATALOG,
+  customItems: CustomSitemapItem[] = []
+): RouteSeoMeta {
+  if (match.view === 'sitemap') {
+    return {
+      title: 'Complete HTML Sitemap & 331+ Tools Directory | MultipleDarkNews',
+      description: 'Browse every free online PDF, image, developer, calculator, SEO tool, category, and digital PDF book on MultipleDarkNews Tools.',
+      canonicalUrl: `${BASE_ORIGIN}/sitemap`,
+      noIndex: false,
+      keywords: ['html sitemap', 'all tools list', 'multipledarknews directory', 'free online tools'],
+      jsonLd: {
+        '@context': 'https://schema.org',
+        '@type': 'CollectionPage',
+        name: 'MultipleDarkNews Tools & Books Complete Directory',
+        url: `${BASE_ORIGIN}/sitemap`,
+      },
+    };
+  }
+
+  if (match.view === 'custom-page' && match.param) {
+    const clean = normalizeSitemapPath(match.param);
+    const found = customItems.find((item) => normalizeSitemapPath(item.path) === clean);
+    const titleText = found?.name || clean;
+    return {
+      title: `${titleText} | MultipleDarkNews Tools`,
+      description: `${titleText} — Explore this guide, tool, or resource on MultipleDarkNews Tools (${clean}).`,
+      canonicalUrl: `${BASE_ORIGIN}${clean}`,
+      noIndex: false,
+    };
+  }
+
   if (match.is404 || match.view === '404') {
     return {
       title: '404 Page Not Found | MultipleDarkNews Tools Ecosystem',

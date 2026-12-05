@@ -4,6 +4,7 @@
 User-agent: *
 Allow: /
 Disallow: /admin
+Disallow: /api/
 
-# Canonical Sitemap Location
+# Canonical Dynamic XML Sitemap (Auto-Updates with New Tools, Books & Posts)
 Sitemap: https://tools.multipledarknews.com/sitemap.xml

@@ -44,9 +44,12 @@ import {
 import {
   CustomSitemapItem,
   getLocalCustomSitemapItems,
+  normalizeSitemapPath,
   removeLocalCustomSitemapItem,
   upsertLocalCustomSitemapItem,
 } from '../../services/dynamicSitemapStore';
+import { getSitemapStats, SitemapStats } from '../../services/sitemapGenerator';
+import { autoIndexUrls } from '../../services/sitemapPingService';
 import { generateBookPdfBytes, triggerPdfDownload } from '../../utils/pdfBookGenerator';
 
 interface BooksManagerTabProps {
@@ -362,8 +365,19 @@ export const BooksManagerTab: React.FC<BooksManagerTabProps> = ({
         }
       }
 
+      if (newBook.published) {
+        void autoIndexUrls(
+          [
+            `https://tools.multipledarknews.com/books/${newBook.slug}`,
+            'https://tools.multipledarknews.com/books',
+            'https://tools.multipledarknews.com/sitemap',
+          ],
+          `New PDF Book: ${newBook.title}`
+        );
+      }
+
       setNotice(
-        `Saved "${newBook.title}" and automatically added /books/${newBook.slug} to the dynamic XML sitemap!`
+        `Saved "${newBook.title}", added /books/${newBook.slug} to /sitemap.xml, and auto-submitted to Search Engines!`
       );
       resetForm();
     } finally {
@@ -1056,18 +1070,46 @@ export const BooksManagerTab: React.FC<BooksManagerTabProps> = ({
 interface AutoSitemapPanelProps {
   serverToken: string | null;
   onRequireServerToken: () => void;
+  onAutoIndexed?: () => void;
 }
 
 export const AutoSitemapPanel: React.FC<AutoSitemapPanelProps> = ({
   serverToken,
   onRequireServerToken,
+  onAutoIndexed,
 }) => {
   const [customItems, setCustomItems] = useState<CustomSitemapItem[]>(() => getLocalCustomSitemapItems());
+  const [liveStats, setLiveStats] = useState<SitemapStats>(() =>
+    getSitemapStats('https://tools.multipledarknews.com', {
+      books: getBooksCatalog(),
+      customItems: getLocalCustomSitemapItems(),
+    })
+  );
   const [pathInput, setPathInput] = useState('');
   const [nameInput, setNameInput] = useState('');
-  const [categoryInput, setCategoryInput] = useState('post');
+  const [categoryInput, setCategoryInput] = useState('tool');
   const [priorityInput, setPriorityInput] = useState('0.85');
   const [notice, setNotice] = useState<string | null>(null);
+  const [copiedSitemap, setCopiedSitemap] = useState(false);
+
+  const refreshSummary = () => {
+    fetch('/api/seo/summary')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: ({ success?: boolean } & Partial<SitemapStats>) | null) => {
+        if (d?.success && typeof d.totalUrls === 'number') {
+          setLiveStats({
+            totalUrls: d.totalUrls,
+            booksCount: d.booksCount ?? 0,
+            categoriesCount: d.categoriesCount ?? 12,
+            toolsCount: d.toolsCount ?? 331,
+            customCount: d.customCount ?? 0,
+            corePagesCount: d.corePagesCount ?? 8,
+            lastGeneratedDate: d.lastGeneratedDate || new Date().toISOString().split('T')[0],
+          });
+        }
+      })
+      .catch(() => {});
+  };
 
   useEffect(() => {
     fetch('/api/sitemap/custom')
@@ -1078,14 +1120,16 @@ export const AutoSitemapPanel: React.FC<AutoSitemapPanelProps> = ({
         }
       })
       .catch(() => {});
+    refreshSummary();
   }, []);
 
   const handleAddEntry = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!pathInput.trim()) return;
+    const normPath = normalizeSitemapPath(pathInput);
     const updated = upsertLocalCustomSitemapItem({
-      path: pathInput,
-      name: nameInput || pathInput,
+      path: normPath,
+      name: nameInput || normPath,
       category: categoryInput,
       changefreq: 'weekly',
       priority: priorityInput,
@@ -1100,8 +1144,8 @@ export const AutoSitemapPanel: React.FC<AutoSitemapPanelProps> = ({
           Authorization: `Bearer ${serverToken}`,
         },
         body: JSON.stringify({
-          path: pathInput,
-          name: nameInput || pathInput,
+          path: normPath,
+          name: nameInput || normPath,
           category: categoryInput,
           priority: priorityInput,
         }),
@@ -1112,7 +1156,23 @@ export const AutoSitemapPanel: React.FC<AutoSitemapPanelProps> = ({
       }
     }
 
-    setNotice(`Added "${pathInput}" — live /sitemap.xml updates automatically without touching Hostinger.`);
+    await autoIndexUrls(
+      [
+        `https://tools.multipledarknews.com${normPath === '/' ? '' : normPath}`,
+        'https://tools.multipledarknews.com/sitemap',
+      ],
+      `Added ${categoryInput}: ${normPath}`
+    );
+    onAutoIndexed?.();
+    refreshSummary();
+    setLiveStats(
+      getSitemapStats('https://tools.multipledarknews.com', {
+        books: getBooksCatalog(),
+        customItems: updated,
+      })
+    );
+
+    setNotice(`Added "${normPath}" — /sitemap.xml updated automatically and queued for Search Engine indexing!`);
     setPathInput('');
     setNameInput('');
   };
@@ -1126,6 +1186,42 @@ export const AutoSitemapPanel: React.FC<AutoSitemapPanelProps> = ({
         headers: { Authorization: `Bearer ${serverToken}` },
       }).catch(() => {});
     }
+    refreshSummary();
+  };
+
+  const handleDownloadHostingerZip = async () => {
+    try {
+      const { default: JSZip } = await import('jszip');
+      const zip = new JSZip();
+      zip.file(
+        '.htaccess',
+        `# LiteSpeed / Apache Auto-Proxy & SPA 200 OK Rules for Hostinger\nDirectoryIndex index.php index.html\n\n<IfModule mod_rewrite.c>\nRewriteEngine On\nRewriteBase /\n\n# Preserve Bearer Authorization header for PHP reverse proxy\nRewriteCond %{HTTP:Authorization} .\nRewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]\n\n# Always proxy sitemap.xml and robots.txt dynamically via PHP -> Cloudflare Worker\n# Placed BEFORE -f so stale local files never block automatic updates\nRewriteRule ^sitemap\\.xml$ sitemap.php [L]\nRewriteRule ^robots\\.txt$ robots.php [L]\n\n# Keep other physical files intact\nRewriteCond %{REQUEST_FILENAME} -f\nRewriteRule ^ - [L]\n\n# Route all clean tool, category, book, and API paths to index.php with HTTP 200 OK\nRewriteRule ^ index.php [L]\n</IfModule>\n`
+      );
+      zip.file(
+        'sitemap.php',
+        `<?php\nheader('Content-Type: application/xml; charset=utf-8');\nheader('Cache-Control: public, max-age=300, must-revalidate');\n$url = 'https://multiple-dark-news.sohitprakash970.workers.dev/sitemap.xml';\n$content = false;\nif (function_exists('curl_init')) {\n    $ch = curl_init($url);\n    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);\n    curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);\n    curl_setopt($ch, CURLOPT_TIMEOUT, 10);\n    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);\n    $raw = curl_exec($ch);\n    $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);\n    unset($ch);\n    if ($raw && $status >= 200 && $status < 300 && strpos($raw, '<urlset') !== false) {\n        $content = $raw;\n    }\n}\nif (!$content) {\n    $raw = @file_get_contents($url);\n    if ($raw && strpos($raw, '<urlset') !== false) {\n        $content = $raw;\n    }\n}\necho $content ?: '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://tools.multipledarknews.com/</loc></url></urlset>';\n`
+      );
+      zip.file(
+        'robots.php',
+        `<?php\nheader('Content-Type: text/plain; charset=utf-8');\nheader('Cache-Control: public, max-age=1800');\n$url = 'https://multiple-dark-news.sohitprakash970.workers.dev/robots.txt';\n$content = @file_get_contents($url);\necho $content ?: "User-agent: *\\nAllow: /\\nDisallow: /admin\\nDisallow: /api/\\nSitemap: https://tools.multipledarknews.com/sitemap.xml\\n";\n`
+      );
+      zip.file(
+        'README-HOSTINGER.txt',
+        `MultipleDarkNews Tools — Hostinger Auto-Sync Sitemap Fix\n1. Upload & extract .htaccess, sitemap.php, and robots.php into public_html/ on Hostinger.\n2. Delete any old static sitemap.xml or robots.txt file inside public_html/.\n3. Verify https://tools.multipledarknews.com/sitemap.xml now loads all live URLs automatically!\n`
+      );
+      const blob = await zip.generateAsync({ type: 'blob' });
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = 'hostinger-fix.zip';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 2500);
+      setNotice('Downloaded hostinger-fix.zip (.htaccess + sitemap.php + robots.php).');
+    } catch {
+      setNotice('Could not generate Hostinger zip package in browser.');
+    }
   };
 
   return (
@@ -1134,10 +1230,10 @@ export const AutoSitemapPanel: React.FC<AutoSitemapPanelProps> = ({
         <div>
           <h3 className="text-base font-bold text-white flex items-center gap-2">
             <ShieldCheck className="w-4 h-4 text-emerald-400" />
-            <span>Zero-Manual-Edit Auto-Updating Sitemap Engine</span>
+            <span>Zero-Manual-Edit Auto-Updating Sitemap &amp; Indexing Engine</span>
           </h3>
           <p className="text-slate-400 mt-1">
-            Every tool, book PDF, and custom post registers directly into <code>/sitemap.xml</code>. Hostinger proxies live XML automatically via <code>sitemap.php</code>.
+            Har naya Tool, PDF Book, Category, aur Custom Page apne aap <code>/sitemap.xml</code>, <code>/sitemap</code> HTML directory, aur IndexNow queue mein add hota hai.
           </p>
         </div>
         <div className="flex flex-wrap gap-2 shrink-0">
@@ -1148,15 +1244,95 @@ export const AutoSitemapPanel: React.FC<AutoSitemapPanelProps> = ({
             className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-cyan-300 font-bold flex items-center gap-1.5"
           >
             <Globe className="w-3.5 h-3.5" />
-            <span>View Live /sitemap.xml</span>
+            <span>Live /sitemap.xml</span>
           </a>
           <a
-            href="/hostinger-fix.zip"
-            download="hostinger-fix.zip"
-            className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold flex items-center gap-1.5"
+            href="/sitemap"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-300 font-bold flex items-center gap-1.5"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            <span>HTML Sitemap</span>
+          </a>
+          <button
+            type="button"
+            onClick={handleDownloadHostingerZip}
+            className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold flex items-center gap-1.5 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             <span>Hostinger Auto-Sync Zip</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Live Breakdown Stats + Search Console Readiness */}
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+        <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
+          <div className="text-[10px] uppercase font-bold text-slate-500">Total Live URLs</div>
+          <div className="text-lg font-black text-white tabular-nums mt-0.5">{liveStats.totalUrls}</div>
+        </div>
+        <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
+          <div className="text-[10px] uppercase font-bold text-slate-500">Tools Indexed</div>
+          <div className="text-lg font-black text-rose-400 tabular-nums mt-0.5">{liveStats.toolsCount}</div>
+        </div>
+        <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
+          <div className="text-[10px] uppercase font-bold text-slate-500">PDF Books</div>
+          <div className="text-lg font-black text-amber-400 tabular-nums mt-0.5">{liveStats.booksCount}</div>
+        </div>
+        <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
+          <div className="text-[10px] uppercase font-bold text-slate-500">Categories</div>
+          <div className="text-lg font-black text-cyan-400 tabular-nums mt-0.5">{liveStats.categoriesCount}</div>
+        </div>
+        <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 col-span-2 sm:col-span-1">
+          <div className="text-[10px] uppercase font-bold text-slate-500">IndexNow Key</div>
+          <div className="text-xs font-bold text-emerald-400 mt-1.5">Active &amp; Verified</div>
+        </div>
+      </div>
+
+      {/* Google Search Console Sitemap Copy + One-Time Setup Status */}
+      <div className="p-3.5 rounded-xl bg-slate-950/90 border border-emerald-800/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="space-y-1">
+          <div className="font-bold text-emerald-300 flex items-center gap-1.5">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+            <span>Google Search Console Auto-Crawl Ready</span>
+          </div>
+          <p className="text-slate-400">
+            Search Console me bas ek baar{' '}
+            <code className="text-cyan-300">https://tools.multipledarknews.com/sitemap.xml</code>{' '}
+            (ya live{' '}
+            <a
+              href="https://tools.multipledarknews.com/sitemap.php"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-emerald-300 underline hover:text-emerald-200"
+            >
+              /sitemap.php
+            </a>
+            ) submit rehne dein — baki har naya tool aur PDF book Googlebot apne aap pick karega.
+          </p>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              navigator.clipboard?.writeText('https://tools.multipledarknews.com/sitemap.xml');
+              setCopiedSitemap(true);
+              setTimeout(() => setCopiedSitemap(false), 2000);
+            }}
+            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-semibold flex items-center gap-1.5 cursor-pointer"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            <span>{copiedSitemap ? 'Copied URL!' : 'Copy Sitemap URL'}</span>
+          </button>
+          <a
+            href="https://search.google.com/search-console/sitemaps"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-bold inline-flex items-center gap-1"
+          >
+            <span>Open GSC</span>
+            <ExternalLink className="w-3 h-3" />
           </a>
         </div>
       </div>
@@ -1195,7 +1371,7 @@ export const AutoSitemapPanel: React.FC<AutoSitemapPanelProps> = ({
           type="text"
           value={nameInput}
           onChange={(e) => setNameInput(e.target.value)}
-          placeholder="Page or Post Title"
+          placeholder="Page, Tool, or Post Title"
           className="sm:col-span-4 p-2.5 bg-slate-950 border border-slate-800 rounded-xl text-white"
         />
         <select
@@ -1203,9 +1379,9 @@ export const AutoSitemapPanel: React.FC<AutoSitemapPanelProps> = ({
           onChange={(e) => setCategoryInput(e.target.value)}
           className="sm:col-span-2 p-2.5 bg-slate-950 border border-slate-800 rounded-xl text-white"
         >
-          <option value="post">Post / Article</option>
           <option value="tool">New Tool</option>
           <option value="books">PDF Book</option>
+          <option value="post">Post / Article</option>
           <option value="service">Service Page</option>
         </select>
         <button
@@ -1213,7 +1389,7 @@ export const AutoSitemapPanel: React.FC<AutoSitemapPanelProps> = ({
           className="sm:col-span-2 py-2.5 px-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold flex items-center justify-center gap-1 cursor-pointer"
         >
           <Plus className="w-3.5 h-3.5" />
-          <span>Add URL</span>
+          <span>Add &amp; Index</span>
         </button>
       </form>
 

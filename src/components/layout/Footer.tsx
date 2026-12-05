@@ -151,6 +151,29 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
                 </button>
               </li>
               <li>
+                <a
+                  href="/sitemap"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onNavigate('sitemap');
+                  }}
+                  className="hover:text-emerald-400 transition-colors font-semibold text-emerald-300"
+                >
+                  Complete HTML Sitemap
+                </a>
+              </li>
+              <li>
+                <a
+                  href="/sitemap.xml"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="hover:text-cyan-400 transition-colors inline-flex items-center gap-1"
+                >
+                  <span>XML Sitemap</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </li>
+              <li>
                 <button onClick={() => onNavigate('integration')} className="hover:text-cyan-400 transition-colors font-semibold text-cyan-300">
                   {t.addToWebsite}
                 </button>

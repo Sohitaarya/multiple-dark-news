@@ -12,16 +12,20 @@ import { CATEGORIES } from './data/categories';
 import { isStaticAssetPath, resolveAppRoute, RouteMatch } from './utils/routing';
 import { normalizePublicDomain, validatePublicHttpUrl } from './utils/networkSafety';
 import { injectRouteSeoIntoHtml, resolveRouteSeoMeta } from './utils/seoHtml';
-import { generateXmlSitemap } from './services/sitemapGenerator';
+import { generateXmlSitemap, getSitemapEntries, getSitemapStats } from './services/sitemapGenerator';
+import { CustomSitemapItem, normalizeSitemapPath } from './services/dynamicSitemapStore';
+import { INDEXNOW_KEY, dispatchSearchEngineIndexing, normalizeCanonicalOrigin } from './utils/indexingDispatcher';
 import { buildVideoInquiryMailto, validateVideoEditingInquiry } from './data/videoEditingData';
 import {
   BUILTIN_BOOKS_CATALOG,
+  BookDefinition,
   BookOrderRecord,
   DEFAULT_SELLER_CONFIG,
   DownloadSupportClaim,
   formatBookPrice,
   getBookBySlugFromList,
   sanitizeBookSlug,
+  validateNewBookInput,
   validateOrderVerification,
   validateSupportClaimInput,
 } from './data/booksCatalogData';
@@ -188,16 +192,64 @@ function toRuntimeConfig(env: WorkerEnv): PinterestRuntimeConfig {
   };
 }
 
+async function getEdgeCustomSitemapItems(): Promise<CustomSitemapItem[]> {
+  return readEdgeStateList<CustomSitemapItem>('admin-custom-sitemap-v1');
+}
+
+async function upsertEdgeCustomSitemapItem(
+  item: Omit<CustomSitemapItem, 'id' | 'lastmod'> & { id?: string; lastmod?: string }
+): Promise<CustomSitemapItem[]> {
+  const existing = await getEdgeCustomSitemapItems();
+  const cleanPath = normalizeSitemapPath(item.path);
+  const entry: CustomSitemapItem = {
+    id: item.id || `sm_${Date.now().toString(36)}`,
+    path: cleanPath,
+    name: String(item.name || cleanPath).trim(),
+    category: String(item.category || 'post').trim(),
+    changefreq: item.changefreq || 'weekly',
+    priority: item.priority || '0.85',
+    lastmod: item.lastmod || new Date().toISOString().split('T')[0],
+  };
+  const next = [entry, ...existing.filter((i) => i.id !== entry.id && normalizeSitemapPath(i.path) !== cleanPath)];
+  await writeEdgeStateList('admin-custom-sitemap-v1', next);
+  return next;
+}
+
+async function getMergedEdgeBooks(): Promise<BookDefinition[]> {
+  const [custom, deleted] = await Promise.all([
+    readEdgeStateList<BookDefinition>('admin-books-v1'),
+    readEdgeStateList<string>('admin-deleted-books-v1'),
+  ]);
+  const deletedSet = new Set(deleted);
+  const byId = new Map<string, BookDefinition>();
+  for (const b of BUILTIN_BOOKS_CATALOG) {
+    if (!deletedSet.has(b.id)) byId.set(b.id, b);
+  }
+  for (const c of custom) {
+    if (!deletedSet.has(c.id)) byId.set(c.id, c);
+  }
+  return Array.from(byId.values());
+}
+
 const TOOL_SLUG_SET = new Set(ALL_TOOLS.map((t) => t.slug.toLowerCase()));
 const CATEGORY_ID_SET = new Set(CATEGORIES.map((c) => c.id.toLowerCase()));
 
-function isKnownRoute(pathname: string, search: string): { valid: boolean; view: string; match: RouteMatch } {
+function isKnownRoute(
+  pathname: string,
+  search: string,
+  books: BookDefinition[] = BUILTIN_BOOKS_CATALOG,
+  customItems: CustomSitemapItem[] = []
+): { valid: boolean; view: string; match: RouteMatch } {
   const match = resolveAppRoute(pathname, search, '', {
     findToolBySlug: (slug) => (TOOL_SLUG_SET.has(slug.toLowerCase()) ? { slug } : undefined),
     hasCategory: (cat) => CATEGORY_ID_SET.has(cat.toLowerCase()),
     findBookBySlug: (slug) => {
-      const b = getBookBySlugFromList(BUILTIN_BOOKS_CATALOG, slug);
+      const b = getBookBySlugFromList(books, slug);
       return b && b.published ? { slug: b.slug } : undefined;
+    },
+    findCustomPage: (cleanPath) => {
+      const norm = normalizeSitemapPath(cleanPath);
+      return customItems.find((item) => normalizeSitemapPath(item.path) === norm);
     },
   });
   return { valid: !match.is404, view: match.view, match };
@@ -357,51 +409,32 @@ async function handleSeoRdap(url: URL): Promise<Response> {
 
 async function handleSitemapPing(request: Request): Promise<Response> {
   if (request.method !== 'POST') {
-    return jsonResponse({ success: false, error: 'Method not allowed' }, 405);
+    return jsonResponse({ success: false, error: 'Method not allowed' }, 405, request);
   }
   try {
-    const body = (await request.json().catch(() => ({}))) as { domain?: string; sitemapUrl?: string };
-    const candidate = body.sitemapUrl || `${(body.domain || 'https://tools.multipledarknews.com').replace(/\/+$/, '')}/sitemap.xml`;
+    const body = (await request.json().catch(() => ({}))) as { domain?: string; sitemapUrl?: string; triggeredBy?: string };
+    const cleanDomain = normalizeCanonicalOrigin(body.domain || 'https://tools.multipledarknews.com');
+    const candidate = body.sitemapUrl || `${cleanDomain}/sitemap.xml`;
     const validated = validatePublicHttpUrl(candidate);
     if (!validated.valid) {
-      return jsonResponse({ success: false, error: validated.error }, 400);
+      return jsonResponse({ success: false, error: validated.error }, 400, request);
     }
 
-    const pingOne = async (target: string, provider: string) => {
-      try {
-        const res = await fetch(target, {
-          headers: { 'User-Agent': 'MultipleDarkNewsSitemapPinger/1.0' },
-        });
-        return {
-          status: res.status,
-          message: res.ok ? `${provider} ping accepted (HTTP ${res.status}).` : `${provider} returned HTTP ${res.status}.`,
-          ok: res.ok,
-        };
-      } catch (err: any) {
-        return { status: 0, message: `${provider} ping failed: ${err?.message || 'Network error'}`, ok: false };
-      }
-    };
-
-    const encoded = encodeURIComponent(validated.url.toString());
-    const [google, bing] = await Promise.all([
-      pingOne(`https://www.google.com/ping?sitemap=${encoded}`, 'Google'),
-      pingOne(`https://www.bing.com/ping?sitemap=${encoded}`, 'Bing'),
-    ]);
-
-    return jsonResponse({
-      success: google.ok || bing.ok,
-      google,
-      bing,
-      timestamp: new Date().toISOString(),
-      sitemapUrl: validated.url.toString(),
-    }, google.ok || bing.ok ? 200 : 502);
+    const [books, customItems] = await Promise.all([getMergedEdgeBooks(), getEdgeCustomSitemapItems()]);
+    const entries = getSitemapEntries(cleanDomain, { books, customItems });
+    const report = await dispatchSearchEngineIndexing(
+      cleanDomain,
+      entries.map((e) => e.loc),
+      String(body.triggeredBy || 'Edge Sitemap & IndexNow Dispatch')
+    );
+    return jsonResponse(report, 200, request);
   } catch (err: any) {
-    return jsonResponse({ success: false, error: err?.message || 'Ping failed' }, 500);
+    return jsonResponse({ success: false, error: err?.message || 'Ping failed' }, 500, request);
   }
 }
 
 export default {
-  async fetch(request: Request, env: WorkerEnv, _ctx: WorkerExecutionContext): Promise<Response> {
+  async fetch(request: Request, env: WorkerEnv, ctx: WorkerExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const { pathname, search } = url;
 
@@ -418,9 +451,179 @@ export default {
     if (pathname === '/api/seo/inspect') return handleSeoInspect(request);
     if (pathname === '/api/seo/rdap') return handleSeoRdap(url);
     if (pathname === '/api/sitemap/ping') return handleSitemapPing(request);
+    if (pathname === '/api/seo/summary' && request.method === 'GET') {
+      const [books, customItems] = await Promise.all([getMergedEdgeBooks(), getEdgeCustomSitemapItems()]);
+      const stats = getSitemapStats('https://tools.multipledarknews.com', { books, customItems });
+      return jsonResponse(
+        {
+          success: true,
+          ...stats,
+          sitemapUrl: 'https://tools.multipledarknews.com/sitemap.xml',
+          htmlSitemapUrl: 'https://tools.multipledarknews.com/sitemap',
+          indexNowKeyUrl: `https://tools.multipledarknews.com/${INDEXNOW_KEY}.txt`,
+        },
+        200,
+        request
+      );
+    }
+    if (pathname === '/api/seo/index-url' && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as { domain?: string; urls?: string[]; triggeredBy?: string };
+      const cleanDomain = normalizeCanonicalOrigin(body.domain || 'https://tools.multipledarknews.com');
+      const list = Array.isArray(body.urls) ? body.urls.map(String) : [`${cleanDomain}/`];
+      const report = await dispatchSearchEngineIndexing(
+        cleanDomain,
+        list,
+        String(body.triggeredBy || 'Auto-Index New Content')
+      );
+      return jsonResponse(report, 200, request);
+    }
+    if (pathname === '/api/seo/bulk-index-all' && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as { domain?: string; triggeredBy?: string };
+      const cleanDomain = normalizeCanonicalOrigin(body.domain || 'https://tools.multipledarknews.com');
+      const [books, customItems] = await Promise.all([getMergedEdgeBooks(), getEdgeCustomSitemapItems()]);
+      const entries = getSitemapEntries(cleanDomain, { books, customItems });
+      const report = await dispatchSearchEngineIndexing(
+        cleanDomain,
+        entries.map((e) => e.loc),
+        String(body.triggeredBy || 'Bulk Sitewide IndexNow + Search Console Sitemap Sync')
+      );
+      return jsonResponse(report, 200, request);
+    }
+    if (pathname === '/api/sitemap/custom') {
+      if (request.method === 'GET') {
+        const items = await getEdgeCustomSitemapItems();
+        return jsonResponse({ success: true, items }, 200, request);
+      }
+      const secretText = env.SESSION_SECRET || 'mdn-books-edge-signing-key';
+      if (!(await verifyEdgeAdminHeader(request.headers.get('authorization'), secretText))) {
+        return jsonResponse({ success: false, error: 'Admin authorization required.' }, 401, request);
+      }
+      if (request.method === 'POST') {
+        const body = (await request.json().catch(() => ({}))) as Record<string, any>;
+        if (!body.path || String(body.path).trim().length < 2) {
+          return jsonResponse({ success: false, error: 'Valid route path is required.' }, 400, request);
+        }
+        const items = await upsertEdgeCustomSitemapItem({
+          path: String(body.path),
+          name: String(body.name || body.path),
+          category: body.category ? String(body.category) : 'post',
+          changefreq: body.changefreq || 'weekly',
+          priority: body.priority || '0.85',
+        });
+        const norm = normalizeSitemapPath(String(body.path));
+        ctx.waitUntil(
+          dispatchSearchEngineIndexing(
+            'https://tools.multipledarknews.com',
+            [`https://tools.multipledarknews.com${norm === '/' ? '' : norm}`],
+            `Auto-Index Custom URL: ${norm}`
+          )
+        );
+        return jsonResponse({ success: true, items }, 200, request);
+      }
+      return jsonResponse({ success: false, error: 'Method not allowed' }, 405, request);
+    }
+    if (pathname.startsWith('/api/sitemap/custom/') && request.method === 'DELETE') {
+      const secretText = env.SESSION_SECRET || 'mdn-books-edge-signing-key';
+      if (!(await verifyEdgeAdminHeader(request.headers.get('authorization'), secretText))) {
+        return jsonResponse({ success: false, error: 'Admin authorization required.' }, 401, request);
+      }
+      const id = decodeURIComponent(pathname.replace('/api/sitemap/custom/', ''));
+      const existing = await getEdgeCustomSitemapItems();
+      const next = existing.filter((i) => i.id !== id);
+      await writeEdgeStateList('admin-custom-sitemap-v1', next);
+      return jsonResponse({ success: true, items: next }, 200, request);
+    }
     if (pathname === '/api/books' && request.method === 'GET') {
-      const publishedBooks = BUILTIN_BOOKS_CATALOG.filter((b) => b.published);
-      return jsonResponse({ success: true, books: publishedBooks }, 200, request);
+      const merged = await getMergedEdgeBooks();
+      return jsonResponse({ success: true, books: merged.filter((b) => b.published) }, 200, request);
+    }
+    if (pathname === '/api/books' && request.method === 'POST') {
+      const secretText = env.SESSION_SECRET || 'mdn-books-edge-signing-key';
+      if (!(await verifyEdgeAdminHeader(request.headers.get('authorization'), secretText))) {
+        return jsonResponse({ success: false, error: 'Admin authorization required.' }, 401, request);
+      }
+      const body = (await request.json().catch(() => ({}))) as { book?: Partial<BookDefinition> } & Partial<BookDefinition>;
+      const incoming = (body.book || body || {}) as Partial<BookDefinition>;
+      const validation = validateNewBookInput(incoming);
+      if (!validation.valid) {
+        return jsonResponse({ success: false, errors: validation.errors }, 400, request);
+      }
+      const book: BookDefinition = {
+        id: incoming.id || `book-${validation.slug}`,
+        slug: validation.slug,
+        title: String(incoming.title || '').trim(),
+        subtitle: String(incoming.subtitle || '').trim() || 'Digital PDF Edition',
+        author: String(incoming.author || 'Sohit Aarya').trim(),
+        category: (incoming.category as BookDefinition['category']) || 'Web Development',
+        language: String(incoming.language || 'English').trim(),
+        pages: Number(incoming.pages) || 24,
+        fileSizeLabel: String(incoming.fileSizeLabel || 'PDF • Instant Download').trim(),
+        priceInr: Math.max(0, Number(incoming.priceInr) || 0),
+        mrpInr: incoming.mrpInr ? Math.max(0, Number(incoming.mrpInr)) : undefined,
+        priceUsd: Math.max(0, Number(incoming.priceUsd) || 0),
+        mrpUsd: incoming.mrpUsd ? Math.max(0, Number(incoming.mrpUsd)) : undefined,
+        coverImage: String(incoming.coverImage || '/assets/books/web-tools-blueprint.jpg').trim(),
+        description: String(incoming.description || '').trim(),
+        highlights: Array.isArray(incoming.highlights) ? incoming.highlights : [],
+        sampleExcerpt: String(incoming.sampleExcerpt || incoming.description || '').trim(),
+        chapters:
+          Array.isArray(incoming.chapters) && incoming.chapters.length > 0
+            ? incoming.chapters
+            : [
+                {
+                  title: 'Chapter 1 — Complete Guide Overview',
+                  summary: String(incoming.subtitle || incoming.title || '').trim(),
+                  keyTakeaways: Array.isArray(incoming.highlights) ? incoming.highlights.slice(0, 4) : [],
+                  body: String(incoming.description || '').trim(),
+                },
+              ],
+        isFeatured: Boolean(incoming.isFeatured),
+        published: incoming.published !== false,
+        paymentLinkUrl: incoming.paymentLinkUrl ? String(incoming.paymentLinkUrl).trim() : undefined,
+        hasUploadedPdf: Boolean(incoming.hasUploadedPdf),
+        uploadedPdfFileName: incoming.uploadedPdfFileName ? String(incoming.uploadedPdfFileName) : undefined,
+        updatedAt: new Date().toISOString().split('T')[0],
+      };
+      const existingCustom = await readEdgeStateList<BookDefinition>('admin-books-v1');
+      const nextCustom = [book, ...existingCustom.filter((b) => b.id !== book.id && b.slug !== book.slug)];
+      await writeEdgeStateList('admin-books-v1', nextCustom);
+      const deleted = await readEdgeStateList<string>('admin-deleted-books-v1');
+      if (deleted.includes(book.id)) {
+        await writeEdgeStateList('admin-deleted-books-v1', deleted.filter((id) => id !== book.id));
+      }
+      if (book.published) {
+        await upsertEdgeCustomSitemapItem({
+          path: `/books/${book.slug}`,
+          name: `${book.title} (PDF Book)`,
+          category: 'books',
+          changefreq: 'weekly',
+          priority: '0.9',
+        });
+        ctx.waitUntil(
+          dispatchSearchEngineIndexing(
+            'https://tools.multipledarknews.com',
+            [`https://tools.multipledarknews.com/books/${book.slug}`, 'https://tools.multipledarknews.com/books'],
+            `Auto-Index Book: ${book.title}`
+          )
+        );
+      }
+      const merged = await getMergedEdgeBooks();
+      return jsonResponse({ success: true, book, books: merged }, 200, request);
+    }
+    if (pathname.startsWith('/api/books/') && request.method === 'DELETE') {
+      const secretText = env.SESSION_SECRET || 'mdn-books-edge-signing-key';
+      if (!(await verifyEdgeAdminHeader(request.headers.get('authorization'), secretText))) {
+        return jsonResponse({ success: false, error: 'Admin authorization required.' }, 401, request);
+      }
+      const bookId = decodeURIComponent(pathname.replace('/api/books/', ''));
+      const existingCustom = await readEdgeStateList<BookDefinition>('admin-books-v1');
+      await writeEdgeStateList('admin-books-v1', existingCustom.filter((b) => b.id !== bookId));
+      const deleted = await readEdgeStateList<string>('admin-deleted-books-v1');
+      if (!deleted.includes(bookId)) {
+        await writeEdgeStateList('admin-deleted-books-v1', [bookId, ...deleted]);
+      }
+      const merged = await getMergedEdgeBooks();
+      return jsonResponse({ success: true, books: merged }, 200, request);
     }
     if (pathname === '/api/books/seller-config' && request.method === 'GET') {
       return jsonResponse({ success: true, config: DEFAULT_SELLER_CONFIG }, 200, request);
@@ -451,7 +654,8 @@ export default {
         buyerEmail?: string;
         buyerPhone?: string;
       };
-      const book = BUILTIN_BOOKS_CATALOG.find(
+      const mergedBooks = await getMergedEdgeBooks();
+      const book = mergedBooks.find(
         (b) => b.id === body.bookId || sanitizeBookSlug(b.slug) === sanitizeBookSlug(String(body.bookId || ''))
       );
       if (!book || !book.published) {
@@ -470,7 +674,8 @@ export default {
         razorpay_payment_id?: string;
         razorpay_signature?: string;
       };
-      const book = BUILTIN_BOOKS_CATALOG.find(
+      const mergedBooks = await getMergedEdgeBooks();
+      const book = mergedBooks.find(
         (b) => b.id === body.bookId || sanitizeBookSlug(b.slug) === sanitizeBookSlug(String(body.bookId || ''))
       );
       if (!book || !book.published) {
@@ -498,7 +703,8 @@ export default {
         buyerPhone?: string;
         currency?: string;
       };
-      const book = BUILTIN_BOOKS_CATALOG.find(
+      const mergedBooks = await getMergedEdgeBooks();
+      const book = mergedBooks.find(
         (b) => b.id === body.bookId || sanitizeBookSlug(b.slug) === sanitizeBookSlug(String(body.bookId || ''))
       );
       if (!book || !book.published) {
@@ -510,9 +716,10 @@ export default {
     if (pathname === '/api/payments/stripe/verify' && request.method === 'POST') {
       const body = (await request.json().catch(() => ({}))) as { sessionId?: string };
       const signingSecret = env.SESSION_SECRET || 'mdn-books-edge-signing-key';
+      const mergedBooks = await getMergedEdgeBooks();
       const r = await verifyStripeCheckoutSessionServer(
         toPaymentConfig(env),
-        BUILTIN_BOOKS_CATALOG,
+        mergedBooks,
         String(body.sessionId || ''),
         (bId, oId) => issueEdgeBookToken(bId, oId, signingSecret)
       );
@@ -532,7 +739,8 @@ export default {
         paymentMethod?: any;
         referenceCode?: string;
       };
-      const book = BUILTIN_BOOKS_CATALOG.find(
+      const mergedBooks = await getMergedEdgeBooks();
+      const book = mergedBooks.find(
         (b) => b.id === body.bookId || sanitizeBookSlug(b.slug) === sanitizeBookSlug(String(body.bookId || ''))
       );
       if (!book || !book.published) {
@@ -653,7 +861,8 @@ export default {
     if (pathname.startsWith('/api/books/') && request.method === 'GET') {
       const parts = pathname.replace('/api/books/', '').split('/').filter(Boolean);
       const slug = parts[0] || '';
-      const matched = getBookBySlugFromList(BUILTIN_BOOKS_CATALOG, slug);
+      const mergedBooks = await getMergedEdgeBooks();
+      const matched = getBookBySlugFromList(mergedBooks, slug);
       if (!matched || !matched.published) {
         return jsonResponse({ success: false, error: 'Book not found' }, 404, request);
       }
@@ -804,13 +1013,25 @@ export default {
       return jsonResponse(r.body, r.status, request);
     }
 
-    // 1a. Dynamic XML Sitemap synchronized across all registered tools, categories, portfolio, video editing, and books
+    // 1a. Dynamic XML Sitemap synchronized across all registered tools, categories, portfolio, video editing, merged books & custom URLs
     if (pathname === '/sitemap.xml') {
-      return new Response(generateXmlSitemap('https://tools.multipledarknews.com'), {
+      const [books, customItems] = await Promise.all([getMergedEdgeBooks(), getEdgeCustomSitemapItems()]);
+      return new Response(generateXmlSitemap('https://tools.multipledarknews.com', { books, customItems }), {
         status: 200,
         headers: {
           'Content-Type': 'application/xml; charset=UTF-8',
-          'Cache-Control': 'public, max-age=300',
+          'Cache-Control': 'public, max-age=60, must-revalidate',
+        },
+      });
+    }
+
+    // 1a-ii. IndexNow Verification Key File
+    if (pathname === `/${INDEXNOW_KEY}.txt`) {
+      return new Response(INDEXNOW_KEY, {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/plain; charset=UTF-8',
+          'Cache-Control': 'public, max-age=3600',
         },
       });
     }
@@ -839,11 +1060,12 @@ export default {
     }
 
     // 4. SPA Page Routing with authentic 200 vs 404 status codes & exact per-route SSR canonical metadata
-    const routeCheck = isKnownRoute(pathname, search);
+    const [mergedBooks, customItems] = await Promise.all([getMergedEdgeBooks(), getEdgeCustomSitemapItems()]);
+    const routeCheck = isKnownRoute(pathname, search, mergedBooks, customItems);
     const indexReq = new Request(new URL('/index.html', url.origin), { method: 'GET', headers: request.headers });
     const indexRes = await env.ASSETS.fetch(indexReq);
     const rawHtml = await indexRes.text();
-    const seoMeta = resolveRouteSeoMeta(routeCheck.match, BUILTIN_BOOKS_CATALOG);
+    const seoMeta = resolveRouteSeoMeta(routeCheck.match, mergedBooks, customItems);
     const seoHtml = injectRouteSeoIntoHtml(rawHtml, seoMeta);
 
     const headers = new Headers(indexRes.headers);

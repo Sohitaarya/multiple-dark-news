@@ -281,3 +281,46 @@ test('The Back of the Napkin PDF is configured at ₹49 with 327 pages, 16 chapt
   assert.ok(xml.includes('<loc>https://tools.multipledarknews.com/books/the-back-of-the-napkin-pdf</loc>'));
 });
 
+test('getSitemapStats, buildIndexNowPayloads, and custom sitemap route resolution work end-to-end', async () => {
+  const { getSitemapStats } = await import('../services/sitemapGenerator');
+  const { buildIndexNowPayloads, INDEXNOW_KEY } = await import('./indexingDispatcher');
+
+  const stats = getSitemapStats('https://tools.multipledarknews.com', {
+    books: BUILTIN_BOOKS_CATALOG,
+    customItems: [
+      {
+        id: 'sm_new_tool',
+        path: '/custom-ai-summarizer',
+        name: 'Custom AI Summarizer Tool',
+        category: 'tool',
+        changefreq: 'weekly',
+        priority: '0.9',
+        lastmod: '2026-12-04',
+      },
+    ],
+  });
+  assert.ok(stats.totalUrls > 350);
+  assert.equal(stats.booksCount, BUILTIN_BOOKS_CATALOG.filter((b) => b.published).length);
+  assert.equal(stats.customCount, 1);
+
+  const customMatch = resolveAppRoute('/custom-ai-summarizer', '', '', {
+    findToolBySlug: () => undefined,
+    hasCategory: () => false,
+    findCustomPage: (p) => (p === '/custom-ai-summarizer' ? { path: '/custom-ai-summarizer', name: 'Custom AI Summarizer' } : undefined),
+  });
+  assert.equal(customMatch.is404, false);
+  assert.equal(customMatch.view, 'custom-page');
+
+  const batches = buildIndexNowPayloads('https://tools.multipledarknews.com', [
+    'https://tools.multipledarknews.com/books/the-back-of-the-napkin-pdf',
+    'https://tools.multipledarknews.com/books/the-back-of-the-napkin-pdf',
+    'https://evil.example.com/phish',
+  ]);
+  assert.equal(batches.length, 1);
+  assert.equal(batches[0].host, 'tools.multipledarknews.com');
+  assert.equal(batches[0].key, INDEXNOW_KEY);
+  assert.equal(batches[0].keyLocation, `https://tools.multipledarknews.com/${INDEXNOW_KEY}.txt`);
+  assert.deepEqual(batches[0].urlList, ['https://tools.multipledarknews.com/books/the-back-of-the-napkin-pdf']);
+});
+
+

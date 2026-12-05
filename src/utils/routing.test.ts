@@ -40,9 +40,10 @@ test('resolveRouteSeoMeta & injectRouteSeoIntoHtml produce unique canonicals for
   const xml = generateXmlSitemap('https://tools.multipledarknews.com');
   assert.ok(xml.includes('<loc>https://tools.multipledarknews.com/video-editing</loc>'));
 
-  const hiddenSitemap = resolveAppRoute('/sitemap', '', '', resolvers);
-  const hiddenHtml = injectRouteSeoIntoHtml(sampleHtml, resolveRouteSeoMeta(hiddenSitemap));
-  assert.ok(hiddenHtml.includes('content="noindex, nofollow"'));
+  const htmlSitemap = resolveAppRoute('/sitemap', '', '', resolvers);
+  const sitemapHtml = injectRouteSeoIntoHtml(sampleHtml, resolveRouteSeoMeta(htmlSitemap));
+  assert.ok(sitemapHtml.includes('<link rel="canonical" href="https://tools.multipledarknews.com/sitemap" />'));
+  assert.ok(sitemapHtml.includes('index, follow'));
 });
 
 const resolvers = {
@@ -68,6 +69,7 @@ test('resolveAppRoute accurately distinguishes valid routes vs hidden/404 routes
     '/video-editing-services',
     '/hire-video-editor',
     '/admin',
+    '/sitemap',
     '/category/pdf',
     '/tool/pdf-compressor',
   ];
@@ -83,14 +85,13 @@ test('resolveAppRoute accurately distinguishes valid routes vs hidden/404 routes
   assert.equal(legacyPortfolio.cleanPath, '/sohit-aarya');
   assert.equal(legacyPortfolio.shouldReplaceUrl, true);
 
-  // /sitemap & /seo-hub are hidden from user pages (404), while /sitemap.xml stays a static asset
+  // /seo-hub and fake routes stay 404, while /sitemap.xml stays a static asset
   const invalidUrls = [
     '/nonexistent-fake-route-123',
     '/category/fake',
     '/tool/fake',
     '/test',
     '/pdf-compressor/extra-segment',
-    '/sitemap',
     '/seo-hub',
   ];
   for (const path of invalidUrls) {

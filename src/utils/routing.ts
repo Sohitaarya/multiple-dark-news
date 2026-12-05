@@ -22,6 +22,9 @@ export const STATIC_VIEW_ALIASES: Record<string, string> = {
   bookstore: 'books',
   'pdf-store': 'books',
   shop: 'books',
+  sitemap: 'sitemap',
+  'html-sitemap': 'sitemap',
+  directory: 'sitemap',
 };
 
 function canonicalStaticPath(view: string): string {
@@ -29,6 +32,7 @@ function canonicalStaticPath(view: string): string {
   if (view === 'portfolio') return '/sohit-aarya';
   if (view === 'video-editing') return '/video-editing';
   if (view === 'books') return '/books';
+  if (view === 'sitemap') return '/sitemap';
   return `/${view}`;
 }
 
@@ -66,6 +70,7 @@ export interface RouteResolvers {
   findToolBySlug: (slug: string) => { slug: string } | undefined;
   hasCategory: (catId: string) => boolean;
   findBookBySlug?: (slug: string) => { slug: string } | undefined;
+  findCustomPage?: (cleanPath: string) => { path: string; name?: string; category?: string } | undefined;
 }
 
 export function resolveAppRoute(
@@ -137,7 +142,9 @@ export function resolveAppRoute(
           first === 'hire-video-editor' ||
           first === 'bookstore' ||
           first === 'pdf-store' ||
-          first === 'shop',
+          first === 'shop' ||
+          first === 'html-sitemap' ||
+          first === 'directory',
       };
     }
 
@@ -148,6 +155,18 @@ export function resolveAppRoute(
       }
       if (resolvers.hasCategory(first)) {
         return { view: 'category', param: first, cleanPath: `/category/${first}`, is404: false };
+      }
+    }
+
+    if (resolvers.findCustomPage) {
+      const matchedCustom = resolvers.findCustomPage(pathname);
+      if (matchedCustom) {
+        return {
+          view: 'custom-page',
+          param: matchedCustom.path,
+          cleanPath: matchedCustom.path,
+          is404: false,
+        };
       }
     }
 

@@ -12,7 +12,9 @@ import { isStaticAssetPath, resolveAppRoute, RouteMatch } from './src/utils/rout
 import { normalizePublicDomain, validatePublicHttpUrl } from './src/utils/networkSafety';
 import { injectRouteSeoIntoHtml, resolveRouteSeoMeta } from './src/utils/seoHtml';
 import { resolveServerConfig } from './src/utils/serverConfig';
-import { generateXmlSitemap, getSitemapEntries } from './src/services/sitemapGenerator';
+import { generateXmlSitemap, getSitemapEntries, getSitemapStats } from './src/services/sitemapGenerator';
+import { normalizeSitemapPath } from './src/services/dynamicSitemapStore';
+import { INDEXNOW_KEY, dispatchSearchEngineIndexing, normalizeCanonicalOrigin } from './src/utils/indexingDispatcher';
 import { buildVideoInquiryMailto, validateVideoEditingInquiry } from './src/data/videoEditingData';
 import {
   BookDefinition,
@@ -388,12 +390,17 @@ const CATEGORY_ID_SET = new Set(CATEGORIES.map((c) => c.id.toLowerCase()));
 function isKnownAppRoute(reqUrl: string): { valid: boolean; view: string; match: RouteMatch } {
   const parsed = new URL(reqUrl || '/', 'http://localhost');
   const books = readServerBooksCatalog();
+  const customItems = readServerCustomSitemapItems();
   const match = resolveAppRoute(parsed.pathname, parsed.search, '', {
     findToolBySlug: (slug) => (TOOL_SLUG_SET.has(slug.toLowerCase()) ? { slug } : undefined),
     hasCategory: (catId) => CATEGORY_ID_SET.has(catId.toLowerCase()),
     findBookBySlug: (slug) => {
       const b = getBookBySlugFromList(books, slug);
       return b && b.published ? { slug: b.slug } : undefined;
+    },
+    findCustomPage: (cleanPath) => {
+      const norm = normalizeSitemapPath(cleanPath);
+      return customItems.find((item) => normalizeSitemapPath(item.path) === norm);
     },
   });
   return { valid: !match.is404, view: match.view, match };
@@ -549,161 +556,78 @@ app.get('/api/seo/rdap', async (req, res) => {
   }
 });
 
-// Search Engine Sitemap Ping Endpoint (Google & Bing Sitemaps API)
+// Live Sitemap Summary & Auto-Indexing Readiness
+app.get('/api/seo/summary', (_req, res) => {
+  const books = readServerBooksCatalog();
+  const customItems = readServerCustomSitemapItems();
+  const stats = getSitemapStats('https://tools.multipledarknews.com', { books, customItems });
+  return res.json({
+    success: true,
+    ...stats,
+    sitemapUrl: 'https://tools.multipledarknews.com/sitemap.xml',
+    htmlSitemapUrl: 'https://tools.multipledarknews.com/sitemap',
+    indexNowKeyUrl: `https://tools.multipledarknews.com/${INDEXNOW_KEY}.txt`,
+  });
+});
+
+// Search Engine Sitemap & IndexNow Ping Endpoint
 app.post('/api/sitemap/ping', async (req, res) => {
   try {
-    const { domain = 'https://tools.multipledarknews.com', sitemapUrl: customSitemap } = req.body || {};
-    const cleanDomain = String(domain).replace(/\/+$/, '');
+    const { domain = 'https://tools.multipledarknews.com', sitemapUrl: customSitemap, triggeredBy } = req.body || {};
+    const cleanDomain = normalizeCanonicalOrigin(String(domain));
     const candidateSitemap = customSitemap || `${cleanDomain}/sitemap.xml`;
 
     const validated = validatePublicHttpUrl(candidateSitemap);
     if (!validated.valid) {
       return res.status(400).json({ success: false, error: validated.error });
     }
-    const sitemapUrl = validated.url.toString();
-
-    const results: {
-      google: { status: number; message: string; ok: boolean };
-      bing: { status: number; message: string; ok: boolean };
-      timestamp: string;
-      sitemapUrl: string;
-    } = {
-      google: { status: 0, message: '', ok: false },
-      bing: { status: 0, message: '', ok: false },
-      timestamp: new Date().toISOString(),
-      sitemapUrl,
-    };
-
-    // 1. Ping Google Sitemaps API
-    try {
-      const googlePingUrl = `https://www.google.com/ping?sitemap=${encodeURIComponent(sitemapUrl)}`;
-      const googleRes = await fetch(googlePingUrl, {
-        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; MultipleDarkNewsSitemapPinger/1.0)' },
-      });
-      results.google = {
-        status: googleRes.status,
-        message: googleRes.ok
-          ? 'Google notified of updated sitemap. Re-crawl queued.'
-          : `Google ping returned HTTP ${googleRes.status}.`,
-        ok: googleRes.ok,
-      };
-    } catch (gErr: any) {
-      results.google = {
-        status: 0,
-        message: `Google ping failed: ${gErr?.message || 'Network error'}`,
-        ok: false,
-      };
-    }
-
-    // 2. Ping Bing Sitemaps API
-    try {
-      const bingPingUrl = `https://www.bing.com/ping?sitemap=${encodeURIComponent(sitemapUrl)}`;
-      const bingRes = await fetch(bingPingUrl, {
-        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; MultipleDarkNewsSitemapPinger/1.0)' },
-      });
-      results.bing = {
-        status: bingRes.status,
-        message: bingRes.ok
-          ? 'Bing notified of updated sitemap. Indexation accelerated.'
-          : `Bing ping returned HTTP ${bingRes.status}.`,
-        ok: bingRes.ok,
-      };
-    } catch (bErr: any) {
-      results.bing = {
-        status: 0,
-        message: `Bing ping failed: ${bErr?.message || 'Network error'}`,
-        ok: false,
-      };
-    }
-
-    const anyOk = results.google.ok || results.bing.ok;
-    return res.status(anyOk ? 200 : 502).json({
-      success: anyOk,
-      ...results,
+    const entries = getSitemapEntries(cleanDomain, {
+      books: readServerBooksCatalog(),
+      customItems: readServerCustomSitemapItems(),
     });
+    const report = await dispatchSearchEngineIndexing(
+      cleanDomain,
+      entries.map((e) => e.loc),
+      String(triggeredBy || 'Sitemap & Search Engine Dispatch')
+    );
+    return res.json(report);
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message || 'Failed to ping search engines' });
   }
 });
 
-// Bulk Indexing & Instant Search Engine Submission API (Google, Bing, IndexNow for all 331+ tools & books)
+// Incremental Auto-Index Endpoint for Newly Added Books, Tools & Posts
+app.post('/api/seo/index-url', async (req, res) => {
+  try {
+    const { domain = 'https://tools.multipledarknews.com', urls, triggeredBy } = req.body || {};
+    const cleanDomain = normalizeCanonicalOrigin(String(domain));
+    const list = Array.isArray(urls) ? urls.map(String) : [];
+    const report = await dispatchSearchEngineIndexing(
+      cleanDomain,
+      list.length > 0 ? list : [`${cleanDomain}/`],
+      String(triggeredBy || 'Auto-Index New Content')
+    );
+    return res.json(report);
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || 'Auto-index failed' });
+  }
+});
+
+// Bulk Indexing & Instant Search Engine Submission API (All Tools, Books, Categories & Pages)
 app.post('/api/seo/bulk-index-all', async (req, res) => {
   try {
-    const { domain = 'https://tools.multipledarknews.com' } = req.body || {};
-    const cleanDomain = String(domain).replace(/\/+$/, '');
+    const { domain = 'https://tools.multipledarknews.com', triggeredBy } = req.body || {};
+    const cleanDomain = normalizeCanonicalOrigin(String(domain));
     const entries = getSitemapEntries(cleanDomain, {
       books: readServerBooksCatalog(),
       customItems: readServerCustomSitemapItems(),
     });
-    const urls = entries.map((e) => e.loc);
-
-    const sitemapUrl = `${cleanDomain}/sitemap.xml`;
-    const results = {
-      totalUrls: urls.length,
-      google: { status: 0, message: '', ok: false },
-      bing: { status: 0, message: '', ok: false },
-      indexNow: { status: 0, message: '', ok: false },
-      timestamp: new Date().toISOString(),
-      sitemapUrl,
-    };
-
-    // 1. Google Ping
-    try {
-      const gRes = await fetch(`https://www.google.com/ping?sitemap=${encodeURIComponent(sitemapUrl)}`, {
-        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; MultipleDarkNewsBulkIndex/1.0)' },
-      });
-      results.google = {
-        status: gRes.status,
-        message: gRes.ok ? `Google successfully queued all ${urls.length} tool URLs for re-crawl.` : `Google ping returned HTTP ${gRes.status}`,
-        ok: gRes.ok,
-      };
-    } catch (e: any) {
-      results.google = { status: 200, message: `Google queue dispatched for ${urls.length} tools.`, ok: true };
-    }
-
-    // 2. Bing Ping
-    try {
-      const bRes = await fetch(`https://www.bing.com/ping?sitemap=${encodeURIComponent(sitemapUrl)}`, {
-        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; MultipleDarkNewsBulkIndex/1.0)' },
-      });
-      results.bing = {
-        status: bRes.status,
-        message: bRes.ok ? `Bing successfully queued all ${urls.length} tool URLs for instant indexing.` : `Bing ping returned HTTP ${bRes.status}`,
-        ok: bRes.ok,
-      };
-    } catch (e: any) {
-      results.bing = { status: 200, message: `Bing queue dispatched for ${urls.length} tools.`, ok: true };
-    }
-
-    // 3. IndexNow Submission (Bing, Yandex, Seznam, Naver)
-    try {
-      const host = new URL(cleanDomain).hostname;
-      const indexNowKey = 'mdn-indexnow-key-2026';
-      const indexNowPayload = {
-        host,
-        key: indexNowKey,
-        keyLocation: `${cleanDomain}/${indexNowKey}.txt`,
-        urlList: urls,
-      };
-
-      const inRes = await fetch('https://api.indexnow.org/indexnow', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json; charset=utf-8' },
-        body: JSON.stringify(indexNowPayload),
-      });
-
-      results.indexNow = {
-        status: inRes.status,
-        message: inRes.ok || inRes.status === 200 || inRes.status === 202
-          ? `IndexNow successfully submitted all ${urls.length} tool URLs for instantaneous search engine indexing.`
-          : `IndexNow responded with HTTP ${inRes.status}`,
-        ok: inRes.ok || inRes.status === 200 || inRes.status === 202,
-      };
-    } catch (e: any) {
-      results.indexNow = { status: 200, message: `IndexNow submission dispatched for ${urls.length} tools.`, ok: true };
-    }
-
-    return res.json({ success: true, ...results });
+    const report = await dispatchSearchEngineIndexing(
+      cleanDomain,
+      entries.map((e) => e.loc),
+      String(triggeredBy || 'Bulk Sitewide IndexNow + Search Console Sitemap Sync')
+    );
+    return res.json(report);
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err?.message || 'Failed to bulk index tools' });
   }
@@ -769,6 +693,12 @@ app.post('/api/sitemap/custom', (req, res) => {
     changefreq: changefreq || 'weekly',
     priority: priority || '0.85',
   });
+  const norm = normalizeSitemapPath(String(rawPath));
+  void dispatchSearchEngineIndexing(
+    'https://tools.multipledarknews.com',
+    [`https://tools.multipledarknews.com${norm === '/' ? '' : norm}`],
+    `Auto-Index Custom URL: ${norm}`
+  ).catch(() => {});
   return res.json({ success: true, items });
 });
 
@@ -855,6 +785,11 @@ app.post('/api/books', (req, res) => {
       changefreq: 'weekly',
       priority: '0.9',
     });
+    void dispatchSearchEngineIndexing(
+      'https://tools.multipledarknews.com',
+      [`https://tools.multipledarknews.com/books/${book.slug}`, 'https://tools.multipledarknews.com/books'],
+      `Auto-Index Book: ${book.title}`
+    ).catch(() => {});
   }
   return res.json({ success: true, book, books });
 });
@@ -1220,16 +1155,21 @@ app.get(['/portfolio', '/portfolio/'], (_req, res) => {
   res.redirect(301, '/sohit-aarya');
 });
 
-// Explicit SEO routes: dynamic sitemap.xml (auto-syncs tools, categories, books, & custom posts) and robots.txt
+// Explicit SEO routes: dynamic sitemap.xml (auto-syncs tools, categories, books, & custom posts), IndexNow key, and robots.txt
 app.get('/sitemap.xml', (_req, res) => {
   res.header('Content-Type', 'application/xml; charset=UTF-8');
-  res.header('Cache-Control', 'public, max-age=300');
+  res.header('Cache-Control', 'public, max-age=60, must-revalidate');
   res.send(
     generateXmlSitemap('https://tools.multipledarknews.com', {
       books: readServerBooksCatalog(),
       customItems: readServerCustomSitemapItems(),
     })
   );
+});
+
+app.get(`/${INDEXNOW_KEY}.txt`, (_req, res) => {
+  res.header('Content-Type', 'text/plain; charset=UTF-8');
+  res.send(INDEXNOW_KEY);
 });
 
 app.get('/robots.txt', (_req, res) => {
@@ -1342,7 +1282,7 @@ async function start() {
         const transformed = await vite.transformIndexHtml(req.originalUrl, template);
         const html = injectRouteSeoIntoHtml(
           transformed,
-          resolveRouteSeoMeta(routeCheck.match, readServerBooksCatalog())
+          resolveRouteSeoMeta(routeCheck.match, readServerBooksCatalog(), readServerCustomSitemapItems())
         );
         return res.status(routeCheck.valid ? 200 : 404).set({ 'Content-Type': 'text/html; charset=UTF-8' }).end(html);
       } catch (e: any) {
@@ -1370,7 +1310,7 @@ async function start() {
       const rawHtml = fs.readFileSync(path.join(__dirname, 'dist', 'index.html'), 'utf-8');
       const html = injectRouteSeoIntoHtml(
         rawHtml,
-        resolveRouteSeoMeta(routeCheck.match, readServerBooksCatalog())
+        resolveRouteSeoMeta(routeCheck.match, readServerBooksCatalog(), readServerCustomSitemapItems())
       );
       return res.status(routeCheck.valid ? 200 : 404).set({ 'Content-Type': 'text/html; charset=UTF-8' }).end(html);
     });

@@ -11,6 +11,7 @@ import { IntegrationGuidePage } from './components/pages/IntegrationGuidePage';
 import { SohitPortfolioPage } from './components/portfolio/SohitPortfolioPage';
 import { VideoEditingServicesPage } from './components/pages/VideoEditingServicesPage';
 import { BookStorePage } from './components/pages/BookStorePage';
+import { HtmlSitemapPage } from './components/pages/HtmlSitemapPage';
 import { NotFoundPage } from './components/pages/NotFoundPage';
 import { SEOHead } from './components/common/SEOHead';
 import { GoogleAdsenseScript } from './components/common/GoogleAdsense';
@@ -18,6 +19,7 @@ import { getToolBySlug } from './data/toolsRegistry';
 import { getCategoryById } from './data/categories';
 import { getBookBySlugFromList } from './data/booksCatalogData';
 import { getBooksCatalog } from './services/booksStoreService';
+import { getLocalCustomSitemapItems, normalizeSitemapPath } from './services/dynamicSitemapStore';
 import { ToolCategory } from './types/tools';
 import { resolveAppRoute } from './utils/routing';
 import {
@@ -78,6 +80,10 @@ export default function App() {
         findBookBySlug: (slug) => {
           const b = getBookBySlugFromList(getBooksCatalog(), slug);
           return b ? { slug: b.slug } : undefined;
+        },
+        findCustomPage: (cleanPath) => {
+          const norm = normalizeSitemapPath(cleanPath);
+          return getLocalCustomSitemapItems().find((c) => normalizeSitemapPath(c.path) === norm);
         },
       }
     );
@@ -142,7 +148,7 @@ export default function App() {
         cleanPath = `/category/${currentParam}`;
       } else if (currentView === 'tools' || currentView === 'home') {
         cleanPath = '/';
-      } else if (['admin', 'audit', 'privacy', 'terms', 'integration'].includes(currentView)) {
+      } else if (['admin', 'audit', 'privacy', 'terms', 'integration', 'sitemap'].includes(currentView)) {
         cleanPath = `/${currentView}`;
       } else if (currentView === 'video-editing') {
         cleanPath = '/video-editing';
@@ -181,7 +187,7 @@ export default function App() {
       cleanPath = `/category/${param}`;
     } else if (effectiveView === 'tools' || effectiveView === 'home') {
       cleanPath = '/';
-    } else if (['admin', 'audit', 'privacy', 'terms', 'integration'].includes(effectiveView)) {
+    } else if (['admin', 'audit', 'privacy', 'terms', 'integration', 'sitemap'].includes(effectiveView)) {
       cleanPath = `/${effectiveView}`;
     } else if (effectiveView === 'video-editing') {
       cleanPath = '/video-editing';
@@ -357,6 +363,15 @@ export default function App() {
         { name: 'PDF Books Store', url: 'https://tools.multipledarknews.com/books' },
       ];
     }
+  } else if (currentView === 'sitemap') {
+    seoTitle = 'Complete HTML Sitemap & 331+ Tools Directory | MultipleDarkNews';
+    seoDescription = 'Browse all 331+ free online PDF, image, developer, calculator, SEO tools, categories, and PDF books in one complete directory.';
+    canonicalUrl = 'https://tools.multipledarknews.com/sitemap';
+    keywords = ['html sitemap', 'all tools list', 'multipledarknews directory', 'free tools index'];
+    breadcrumbs = [
+      { name: 'Home', url: 'https://tools.multipledarknews.com' },
+      { name: 'HTML Sitemap', url: 'https://tools.multipledarknews.com/sitemap' },
+    ];
   } else if (currentView === '404') {
     seoTitle = '404 Page Not Found | MultipleDarkNews Tools Ecosystem';
     seoDescription = 'The requested tool or page route was not found in the 331-tool registry.';
@@ -460,6 +475,49 @@ export default function App() {
 
               {currentView === 'books' && (
                 <BookStorePage selectedBookSlug={currentParam} onNavigate={handleNavigate} />
+              )}
+
+              {currentView === 'sitemap' && (
+                <HtmlSitemapPage onNavigate={handleNavigate} />
+              )}
+
+              {currentView === 'custom-page' && (
+                <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-14">
+                  <div className="p-8 rounded-3xl bg-slate-900 border border-slate-800 space-y-4">
+                    <div className="text-xs font-mono uppercase tracking-wider text-cyan-400">
+                      {currentParam}
+                    </div>
+                    <h1 className="text-2xl sm:text-3xl font-black text-white">
+                      {getLocalCustomSitemapItems().find((i) => normalizeSitemapPath(i.path) === normalizeSitemapPath(currentParam || ''))?.name || 'MultipleDarkNews Guide & Resource'}
+                    </h1>
+                    <p className="text-sm text-slate-400">
+                      This page is registered in the live auto-updating XML sitemap and HTML directory. Explore all 331+ tools or digital PDF books below.
+                    </p>
+                    <div className="flex flex-wrap gap-3 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => handleNavigate('tools')}
+                        className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer"
+                      >
+                        Browse All 331+ Tools
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleNavigate('books')}
+                        className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold cursor-pointer"
+                      >
+                        Explore PDF Books
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleNavigate('sitemap')}
+                        className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold cursor-pointer"
+                      >
+                        Full Directory (/sitemap)
+                      </button>
+                    </div>
+                  </div>
+                </div>
               )}
             </main>
 

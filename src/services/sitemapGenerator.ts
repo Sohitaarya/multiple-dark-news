@@ -89,6 +89,13 @@ export function getSitemapEntries(
       name: 'Terms of Service',
     },
     {
+      loc: `${cleanDomain}/sitemap`,
+      lastmod: now,
+      changefreq: 'daily',
+      priority: '0.85',
+      name: 'Complete HTML Sitemap & Tools Directory',
+    },
+    {
       loc: `${cleanDomain}/integration`,
       lastmod: now,
       changefreq: 'monthly',
@@ -164,6 +171,47 @@ export function getSitemapEntries(
   }
 
   return deduped;
+}
+
+export interface SitemapStats {
+  totalUrls: number;
+  booksCount: number;
+  categoriesCount: number;
+  toolsCount: number;
+  customCount: number;
+  corePagesCount: number;
+  lastGeneratedDate: string;
+}
+
+export function getSitemapStats(
+  domain = 'https://tools.multipledarknews.com',
+  options?: SitemapGenerationOptions
+): SitemapStats {
+  const entries = getSitemapEntries(domain, options);
+  const bookList = (options?.books && options.books.length > 0 ? options.books : BUILTIN_BOOKS_CATALOG).filter(
+    (b) => b.published
+  );
+  const customItems = (options?.customItems || []).filter((c) => {
+    const p = normalizeSitemapPath(c.path);
+    return Boolean(p && p !== '/admin');
+  });
+  const booksCount = bookList.length;
+  const categoriesCount = CATEGORIES.length;
+  const toolsCount = ALL_TOOLS.length;
+  const knownLocs = new Set(entries.map((e) => e.loc));
+  const cleanDomain = domain.replace(/\/+$/, '');
+  const customCount = customItems.filter((c) => knownLocs.has(`${cleanDomain}${normalizeSitemapPath(c.path)}`)).length;
+  const corePagesCount = Math.max(1, entries.length - booksCount - categoriesCount - toolsCount - customCount);
+
+  return {
+    totalUrls: entries.length,
+    booksCount,
+    categoriesCount,
+    toolsCount,
+    customCount,
+    corePagesCount,
+    lastGeneratedDate: new Date().toISOString().split('T')[0],
+  };
 }
 
 /**

@@ -40,7 +40,13 @@ import {
 } from '../../data/toolsRegistry';
 import { jobProcessor } from '../../services/jobProcessor';
 import { ToolDefinition, ToolStatus } from '../../types/tools';
-import { pingSearchEngines, getPingLogs, PingLogEntry } from '../../services/sitemapPingService';
+import {
+  autoIndexUrls,
+  bulkIndexAllSiteUrls,
+  pingSearchEngines,
+  getPingLogs,
+  PingLogEntry,
+} from '../../services/sitemapPingService';
 import {
   adminAuthService,
   DEFAULT_INITIAL_PASSWORD,
@@ -229,10 +235,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateHome }
     setTools(getToolsRegistry());
     setStats(getRegistryStats());
 
-    // Automatically ping Google and Bing Sitemaps API
-    pingSearchEngines('https://multipledarknews.com', `Status update: ${tool.name} -> ${newStatus}`).then(() => {
+    // Automatically trigger IndexNow & update sitemap recrawl for modified tool
+    autoIndexUrls(
+      [
+        `https://tools.multipledarknews.com/${tool.slug}`,
+        `https://tools.multipledarknews.com/category/${tool.category}`,
+      ],
+      `Status update: ${tool.name} -> ${newStatus}`
+    ).then(() => {
       setPingLogs(getPingLogs());
-      setPingNotice(`Auto-pinged Google & Bing Sitemaps API: ${tool.name} is now ${newStatus}`);
+      setPingNotice(`Auto-indexed ${tool.name} (${newStatus}) via /sitemap.xml & IndexNow!`);
       setTimeout(() => setPingNotice(null), 4000);
     });
   };
@@ -241,6 +253,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateHome }
     e.preventDefault();
     if (!editingTool) return;
     const toolName = editingTool.name;
+    const toolSlug = editingTool.slug;
     updateToolInRegistry(editingTool);
     setTools(getToolsRegistry());
     setStats(getRegistryStats());
@@ -248,10 +261,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateHome }
     setSaveNotice(true);
     setTimeout(() => setSaveNotice(false), 2500);
 
-    // Automatically ping Google and Bing Sitemaps API
-    pingSearchEngines('https://multipledarknews.com', `Tool modified: ${toolName}`).then(() => {
+    // Automatically trigger IndexNow & sitemap refresh for modified tool
+    autoIndexUrls(
+      [`https://tools.multipledarknews.com/${toolSlug}`, 'https://tools.multipledarknews.com/sitemap'],
+      `Tool modified: ${toolName}`
+    ).then(() => {
       setPingLogs(getPingLogs());
-      setPingNotice(`Auto-pinged Google & Bing Sitemaps API for ${toolName}!`);
+      setPingNotice(`Auto-indexed ${toolName} via /sitemap.xml & IndexNow!`);
       setTimeout(() => setPingNotice(null), 4000);
     });
   };
@@ -261,8 +277,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateHome }
     try {
       await pingSearchEngines(pingTargetDomain, 'Manual Admin Trigger');
       setPingLogs(getPingLogs());
-      setPingNotice('Successfully dispatched sitemap pings to Google and Bing!');
+      setPingNotice('Successfully dispatched /sitemap.xml & IndexNow updates to Search Engines!');
       setTimeout(() => setPingNotice(null), 4000);
+    } finally {
+      setIsPinging(false);
+    }
+  };
+
+  const handleBulkIndexAll = async () => {
+    setIsPinging(true);
+    try {
+      const report = await bulkIndexAllSiteUrls(
+        pingTargetDomain,
+        'Bulk Index All Tools, Books & Pages'
+      );
+      setPingLogs(getPingLogs());
+      setPingNotice(
+        `Submitted all ${report.totalUrls || 350}+ URLs (Tools + PDF Books + Pages) for Search Console & IndexNow crawl!`
+      );
+      setTimeout(() => setPingNotice(null), 5000);
     } finally {
       setIsPinging(false);
     }
@@ -659,42 +692,55 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateHome }
       {/* Tab 2: Auto-Sitemap & Google & Bing Sitemaps Ping */}
       {activeTab === 'seo-ping' && (
         <div className="space-y-6">
-          <AutoSitemapPanel serverToken={serverToken} onRequireServerToken={openServerSyncModal} />
+          <AutoSitemapPanel
+            serverToken={serverToken}
+            onRequireServerToken={openServerSyncModal}
+            onAutoIndexed={() => setPingLogs(getPingLogs())}
+          />
           <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
             <div>
               <h2 className="text-lg font-bold text-white flex items-center gap-2">
                 <Globe className="w-5 h-5 text-cyan-400" />
-                <span>Search Engine Sitemap Ping Dispatcher</span>
+                <span>Search Console &amp; IndexNow Bulk Auto-Indexer</span>
               </h2>
               <p className="text-xs text-slate-400 mt-1">
-                Notify Google and Bing bots immediately when new tools are registered or metadata is changed to accelerate indexation.
+                Every book publish or tool update triggers automatic indexing. Use Bulk Index below to push all 331+ tools, books &amp; categories anytime.
               </p>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
               <div className="space-y-2">
                 <label className="block text-xs font-semibold text-slate-300">
-                  Target Domain for Ping
+                  Target Domain for Auto-Indexing
                 </label>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <input
                     type="url"
                     value={pingTargetDomain}
                     onChange={(e) => setPingTargetDomain(e.target.value)}
-                    placeholder="https://multipledarknews.com"
-                    className="flex-1 px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white"
+                    placeholder="https://tools.multipledarknews.com"
+                    className="flex-1 min-w-[180px] px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white"
                   />
                   <button
-                    onClick={handleManualPing}
+                    type="button"
+                    onClick={handleBulkIndexAll}
                     disabled={isPinging}
-                    className="px-4 py-2 bg-gradient-to-r from-rose-600 to-rose-500 hover:from-rose-500 hover:to-rose-400 disabled:opacity-50 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer"
+                    className="px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-500 hover:from-emerald-500 hover:to-teal-400 disabled:opacity-50 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer"
                   >
                     {isPinging ? (
                       <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                     ) : (
                       <Send className="w-3.5 h-3.5" />
                     )}
-                    <span>Ping Google &amp; Bing Now</span>
+                    <span>Bulk Index All URLs Now</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleManualPing}
+                    disabled={isPinging}
+                    className="px-3 py-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer"
+                  >
+                    <span>Quick Ping</span>
                   </button>
                 </div>
               </div>
@@ -702,16 +748,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateHome }
               <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 flex flex-col justify-between">
                 <div className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
                   <ExternalLink className="w-3.5 h-3.5 text-cyan-400" />
-                  <span>Search Console Direct Links</span>
+                  <span>Search Console &amp; Webmaster Direct Links</span>
                 </div>
-                <div className="flex gap-3 mt-2">
+                <div className="flex flex-wrap gap-3 mt-2">
                   <a
-                    href="https://search.google.com/search-console"
+                    href="https://search.google.com/search-console/sitemaps"
                     target="_blank"
                     rel="noopener noreferrer"
                     className="text-xs text-cyan-400 hover:text-cyan-300 underline"
                   >
-                    Google Search Console →
+                    Google Search Console Sitemaps →
                   </a>
                   <a
                     href="https://www.bing.com/webmasters"
