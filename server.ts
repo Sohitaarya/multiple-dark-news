@@ -27,6 +27,7 @@ import {
   validateOrderVerification,
   validateSupportClaimInput,
 } from './src/data/booksCatalogData';
+import { stampPdfWithWebsiteBranding } from './src/utils/pdfBookGenerator';
 import {
   addServerSupportClaim,
   claimServerAdminPasskey,
@@ -931,7 +932,7 @@ app.post('/api/books/admin/claims/:id/resolve', (req, res) => {
   return res.json({ success: true, claim: updated, recoveryDownloadUrl: recoveryUrl });
 });
 
-app.get('/api/books/:slug/pdf', (req, res) => {
+app.get('/api/books/:slug/pdf', async (req, res) => {
   const books = readServerBooksCatalog();
   const book = getBookBySlugFromList(books, req.params.slug);
   if (!book || !book.published) {
@@ -964,10 +965,11 @@ app.get('/api/books/:slug/pdf', (req, res) => {
   if (!bytes) {
     return res.status(404).json({ success: false, error: 'No custom server PDF uploaded for this book.' });
   }
+  const brandedBytes = await stampPdfWithWebsiteBranding(bytes, book.title).catch(() => bytes);
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Content-Disposition', `attachment; filename="${sanitizeBookSlug(book.slug)}.pdf"`);
-  return res.send(bytes);
+  return res.send(Buffer.from(brandedBytes));
 });
 
 function getPaymentGatewayRuntimeConfig(): PaymentGatewayRuntimeConfig {

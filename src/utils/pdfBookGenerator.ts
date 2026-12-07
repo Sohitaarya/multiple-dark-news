@@ -349,3 +349,101 @@ export function triggerPdfDownload(bytes: Uint8Array, fileName: string): void {
   document.body.removeChild(anchor);
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
+
+export async function stampPdfWithWebsiteBranding(pdfBytes: Uint8Array, bookTitle: string): Promise<Uint8Array> {
+  try {
+    const srcDoc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
+    const newDoc = await PDFDocument.create();
+
+    const fontBold = await newDoc.embedFont(StandardFonts.HelveticaBold);
+    const fontRegular = await newDoc.embedFont(StandardFonts.Helvetica);
+    const fontMono = await newDoc.embedFont(StandardFonts.Courier);
+
+    const pageWidth = 595.28;
+    const pageHeight = 841.89;
+    const marginX = 52;
+    const crimson = rgb(1, 0.15, 0.22);
+    const obsidian = rgb(0.05, 0.05, 0.06);
+
+    // Create official MultipleDarkNews Branded Cover Page at index 0
+    const cover = newDoc.addPage([pageWidth, pageHeight]);
+    cover.drawRectangle({ x: 0, y: 0, width: pageWidth, height: pageHeight, color: obsidian });
+    cover.drawRectangle({ x: 0, y: pageHeight - 14, width: pageWidth, height: 14, color: crimson });
+
+    cover.drawText('MULTIPLEDARKNEWS DIGITAL PUBLISHING PLATFORM', {
+      x: marginX,
+      y: pageHeight - 76,
+      size: 9.5,
+      font: fontMono,
+      color: crimson,
+    });
+
+    cover.drawText('OFFICIAL VERIFIED E-BOOK EDITION', {
+      x: marginX,
+      y: pageHeight - 130,
+      size: 11,
+      font: fontMono,
+      color: rgb(0.7, 0.74, 0.8),
+    });
+
+    const titleLines = wrapTextToLines(bookTitle, 28);
+    let cursorY = pageHeight - 175;
+    for (const line of titleLines.slice(0, 5)) {
+      cover.drawText(line, {
+        x: marginX,
+        y: cursorY,
+        size: 26,
+        font: fontBold,
+        color: rgb(1, 1, 1),
+      });
+      cursorY -= 34;
+    }
+
+    // Website & Link Box
+    cover.drawRectangle({
+      x: marginX,
+      y: 120,
+      width: pageWidth - marginX * 2,
+      height: 110,
+      color: rgb(0.09, 0.09, 0.11),
+      borderColor: crimson,
+      borderWidth: 1.5,
+    });
+
+    cover.drawText('DOWNLOADED FROM MULTIPLEDARKNEWS TOOLS', {
+      x: marginX + 20,
+      y: 195,
+      size: 10,
+      font: fontBold,
+      color: crimson,
+    });
+
+    cover.drawText('Website: https://tools.multipledarknews.com', {
+      x: marginX + 20,
+      y: 168,
+      size: 12,
+      font: fontBold,
+      color: rgb(1, 1, 1),
+    });
+
+    cover.drawText('Parent Publication: https://multipledarknews.com', {
+      x: marginX + 20,
+      y: 144,
+      size: 10,
+      font: fontMono,
+      color: rgb(0.75, 0.78, 0.84),
+    });
+
+    // Copy pages from srcDoc
+    const copiedPages = await newDoc.copyPages(srcDoc, srcDoc.getPageIndices());
+    for (const page of copiedPages) {
+      newDoc.addPage(page);
+    }
+
+    return await newDoc.save();
+  } catch (err) {
+    console.error('Error branding PDF:', err);
+    return pdfBytes;
+  }
+}
+

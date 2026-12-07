@@ -125,6 +125,102 @@ export const DEFAULT_SELLER_CONFIG: SellerPaymentConfig = {
 
 export const BUILTIN_BOOKS_CATALOG: BookDefinition[] = [
   {
+    id: 'book-the-handbook-of-mens-style',
+    slug: 'the-handbook-of-mens-style-pdf',
+    title: "The Handbook of Men's Style",
+    subtitle: "Essential guide to tailoring, wardrobe classics, footwear, accessories, and timeless grooming — by Michael B. Dougherty",
+    author: 'Michael B. Dougherty',
+    category: 'Productivity & Study',
+    language: 'English',
+    pages: 240,
+    fileSizeLabel: 'PDF • 44.8 MB (240 Pages)',
+    priceInr: 49,
+    mrpInr: 399,
+    priceUsd: 1,
+    mrpUsd: 8,
+    isbn: '978-0-307-88888-2',
+    coverImage: '/assets/books/the-handbook-of-mens-style.jpg',
+    sourcePdfUrl: '',
+    hasUploadedPdf: true,
+    uploadedPdfFileName: "The Handbook of Men's Style - Michael B. Dougherty.pdf",
+    seoTitle: "The Handbook of Men's Style PDF Download (₹49) | Michael B. Dougherty",
+    seoDescription:
+      "Download The Handbook of Men's Style PDF (240 pages, ₹49) by Michael B. Dougherty. Master custom tailoring, wardrobe capsules, footwear, accessories, and classic grooming.",
+    keywords: [
+      "the handbook of mens style pdf",
+      "michael b dougherty mens style book",
+      "mens tailoring and wardrobe guide pdf",
+      "classic menswear styling ebook",
+      "handbook of mens style pdf download 49",
+    ],
+    description:
+      "Get the complete digital edition of The Handbook of Men's Style by Michael B. Dougherty. The definitive practical guide to understanding bespoke tailoring, high-quality fabrics, capsule wardrobes, footwear craftsmanship, accessories, and enduring elegance for modern gentlemen.",
+    highlights: [
+      "Complete digital PDF edition (₹49 instant download after confirmation)",
+      "Essential guide to tailoring, fit, fabrics, and bespoke craftsmanship",
+      "Wardrobe essentials: suits, blazers, dress shirts, trousers, and outerwear",
+      "Footwear masterclass: oxfords, loafers, boots, and leather maintenance",
+      "Accessories & grooming: ties, watches, cuff links, and timeless style rules",
+    ],
+    sampleExcerpt:
+      "True style is not about following fleeting trends; it is about understanding proportion, quality fabrics, immaculate fit, and timeless confidence.",
+    isFeatured: true,
+    published: true,
+    updatedAt: '2026-12-07',
+    chapters: [
+      {
+        title: 'Chapter 1 — Foundations of Men Style & Fit',
+        summary: 'Why fit is the absolute cornerstone of elegance and how to evaluate shoulder seams, sleeve length, and jacket drape.',
+        keyTakeaways: [
+          'Fit dictates 90 percent of how expensive a garment appears.',
+          'Always prioritize shoulder fit over chest or waist when buying tailored jackets.',
+          'Understand natural drape versus stiff synthetic padding.',
+        ],
+        body: 'Explores the core principles of proportion, silhouette, posture, and tailoring terminology every gentleman should master.',
+      },
+      {
+        title: 'Chapter 2 — The Tailored Wardrobe: Suits & Blazers',
+        summary: 'Navigating single-breasted vs double-breasted suits, fabric weights, navy/charcoal staples, and versatile odd jackets.',
+        keyTakeaways: [
+          'Build your core wardrobe around solid navy and charcoal gray single-breasted wool suits.',
+          'Learn the differences between tropical wool, flannel, tweed, and summer linen.',
+          'Pair patterned odd jackets with neutral trousers for effortless versatility.',
+        ],
+        body: 'A comprehensive breakdown of tailoring construction, canvas types, button stances, vents, and seasonal fabrics.',
+      },
+      {
+        title: 'Chapter 3 — Shirts, Trousers & Knitwear',
+        summary: 'Collar spreads, cuff styles, crisp cotton weaves, pleated vs flat-front trousers, and Merino wool sweaters.',
+        keyTakeaways: [
+          'Keep crisp white and light blue poplin/twill dress shirts as your everyday foundation.',
+          'Ensure trousers break cleanly or rest with a slight graze against shoe laces.',
+          'Invest in fine gauge cashmere and Merino wool knitwear for layering.',
+        ],
+        body: 'Covers shirt tailoring details, trousers rise and drape, and knitwear textures for smart-casual and formal occasions.',
+      },
+      {
+        title: 'Chapter 4 — Footwear Craftsmanship & Leather Care',
+        summary: 'Goodyear welted shoes, oxford vs derby, monk straps, loafers, boot styles, and proper conditioning routines.',
+        keyTakeaways: [
+          'Goodyear welted shoes can be resoled repeatedly and last decades.',
+          'Match belt leather and color precisely with your dress shoes.',
+          'Use cedar shoe trees immediately after wearing to absorb moisture and maintain shape.',
+        ],
+        body: 'Details shoemaking craftsmanship, leather types (calfskin, suede, cordovan), and essential maintenance schedules.',
+      },
+      {
+        title: 'Chapter 5 — Accessories, Outerwear & Grooming',
+        summary: 'Neckties, pocket squares, trench coats, overcoats, watches, fragrance, and timeless grooming standards.',
+        keyTakeaways: [
+          'Never match your tie and pocket square in the exact same fabric pattern.',
+          'Invest in a classic camel hair overcoat or double-breasted trench coat.',
+          'Keep grooming understated, clean, and consistent.',
+        ],
+        body: 'The finishing touches: tying neckties properly, choosing versatile timepieces, outerwear layering, and daily grooming essentials.',
+      },
+    ],
+  },
+  {
     id: 'book-inner-game-of-tennis',
     slug: 'the-inner-game-of-tennis-pdf',
     title: 'The Inner Game of Tennis: The Classic Guide to the Mental Side of Peak Performance',
