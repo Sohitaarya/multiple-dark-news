@@ -40,13 +40,12 @@ export const PortfolioNavbar: React.FC<PortfolioNavbarProps> = ({
 
   const navLinks = [
     { label: '01 About', href: '#about', id: 'about' },
-    { label: '02 What I Do', href: '#services', id: 'services' },
-    { label: '03 331 Tools', href: '#tools-ecosystem', id: 'tools-ecosystem' },
-    { label: '04 Projects', href: '#projects', id: 'projects' },
-    { label: '05 Progress', href: '#progress', id: 'progress' },
-    { label: '06 Social', href: '#social', id: 'social' },
-    { label: '07 Journey', href: '#journey', id: 'journey' },
-    { label: '08 Contact', href: '#contact', id: 'contact' }
+    { label: '02 Video Edit', href: '#video-editing-spotlight', id: 'video-editing-spotlight' },
+    { label: '03 Projects', href: '#projects', id: 'projects' },
+    { label: '04 What I Do', href: '#services', id: 'services' },
+    { label: '05 331 Tools', href: '#tools-ecosystem', id: 'tools-ecosystem' },
+    { label: '06 Progress', href: '#progress', id: 'progress' },
+    { label: '07 Contact', href: '#contact', id: 'contact' }
   ];
 
   const scrollTo = (href: string) => {

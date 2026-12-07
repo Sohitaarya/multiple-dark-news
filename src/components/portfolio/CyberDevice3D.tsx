@@ -86,12 +86,12 @@ export const CyberDevice3D: React.FC<CyberDevice3DProps> = ({
   };
 
   return (
-    <div className="relative w-full max-w-5xl mx-auto py-10 px-4">
+    <div className="relative w-full max-w-5xl mx-auto py-10 px-4 overflow-hidden">
       {/* Background Cybernetic Glow */}
       <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[350px] bg-[#FF2638]/15 rounded-full blur-[120px] pointer-events-none" />
 
       {/* Device Header Nav Tabs (Matching Video Style 01, 02, 03) */}
-      <div className="flex items-center justify-center gap-2 sm:gap-4 mb-8 overflow-x-auto pb-2 scrollbar-none">
+      <div className="flex items-center justify-start sm:justify-center gap-2 sm:gap-4 mb-8 overflow-x-auto pb-2 scrollbar-none">
         {devices.map((dev, idx) => (
           <button
             key={idx}

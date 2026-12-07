@@ -14,6 +14,7 @@ import { PortfolioFooter } from './PortfolioFooter';
 import { ThreeBackground } from './ThreeBackground';
 import { MarqueeTicker } from './MarqueeTicker';
 import { CyberDevice3D } from './CyberDevice3D';
+import { VideoEditingSpotlightSection } from './VideoEditingSpotlightSection';
 
 interface SohitPortfolioPageProps {
   onOpenTool: (slug: string) => void;
@@ -38,6 +39,7 @@ export const SohitPortfolioPage: React.FC<SohitPortfolioPageProps> = ({
   useEffect(() => {
     const sectionIds = [
       'hero',
+      'video-editing-spotlight',
       'projects',
       'about',
       'services',
@@ -103,12 +105,17 @@ export const SohitPortfolioPage: React.FC<SohitPortfolioPageProps> = ({
       {/* Infinite Marquee Ribbon 1: High-Energy Crimson Banner */}
       <MarqueeTicker variant="crimson" />
 
-      {/* Interactive 3D Cyber Device Showcase (From Reference Video) */}
+      {/* SECTION 02: Video Editing & Commercial Studio Spotlight (2nd section on Portfolio) */}
+      <VideoEditingSpotlightSection
+        onOpenVideoEditing={onOpenVideoEditing}
+        onNavigateContact={() => scrollTo('contact')}
+      />
+
+      {/* Interactive 3D Cyber Device Showcase */}
       <section className="relative py-12 bg-transparent z-10">
         <div className="max-w-7xl mx-auto px-4 text-center mb-4">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#141414] border border-[#2b2b2b] text-[#FF2638] text-[11px] font-mono font-bold tracking-widest uppercase">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#FF2638] animate-ping" />
-            <span>INTERACTIVE 3D ECOSYSTEM CONSOLE</span>
+            <span>Interactive 3D Ecosystem Console</span>
           </div>
           <h2 className="text-2xl sm:text-4xl font-black text-white tracking-tight uppercase mt-2">
             EXPERIENCE THE <span className="text-[#FF2638]">DIGITAL ENGINE</span>

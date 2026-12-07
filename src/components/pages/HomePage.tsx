@@ -20,11 +20,14 @@ import {
   Flame,
   Globe,
   Layers,
-  ExternalLink
+  ExternalLink,
+  BookOpen
 } from 'lucide-react';
 import { CATEGORIES } from '../../data/categories';
 import { ToolCategory } from '../../types/tools';
 import { useI18n } from '../../utils/i18n';
+import { BookDefinition, formatBookPrice } from '../../data/booksCatalogData';
+import { fetchServerBooksCatalog, getBooksCatalog } from '../../services/booksStoreService';
 
 interface HomePageProps {
   onNavigate: (view: string, param?: string) => void;
@@ -48,6 +51,23 @@ const CATEGORY_ICON_MAP: Record<ToolCategory, React.ElementType> = {
 export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
   const { t } = useI18n();
   const [heroSearch, setHeroSearch] = useState('');
+  const [books, setBooks] = useState<BookDefinition[]>(() =>
+    getBooksCatalog().filter((b) => b.published)
+  );
+
+  React.useEffect(() => {
+    let active = true;
+    fetchServerBooksCatalog()
+      .then((serverBooks) => {
+        if (active && Array.isArray(serverBooks) && serverBooks.length > 0) {
+          setBooks(serverBooks.filter((b) => b.published));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -57,27 +77,25 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
   };
 
   return (
-    <div className="space-y-16 pb-16">
+    <div className="space-y-14 sm:space-y-16 pb-16">
       {/* 1. Official MultipleDarkNews.com & Sohit Aarya Creator Banner */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6">
         <div
           onClick={() => onNavigate('portfolio')}
-          className="group relative p-6 sm:p-8 rounded-3xl bg-gradient-to-r from-[#14080a] via-[#1c0d10] to-[#0d0708] border-2 border-[#FF2638]/60 hover:border-[#FF2638] shadow-[0_0_50px_rgba(255,38,56,0.3)] hover:shadow-[0_0_70px_rgba(255,38,56,0.5)] transition-all duration-300 cursor-pointer overflow-hidden"
+          className="group relative p-5 sm:p-8 rounded-2xl sm:rounded-3xl bg-gradient-to-r from-[#14080a] via-[#1c0d10] to-[#0d0708] border border-[#FF2638]/50 hover:border-[#FF2638] shadow-2xl transition-all duration-300 cursor-pointer overflow-hidden"
         >
           <div className="absolute top-0 right-0 w-96 h-96 bg-[#FF2638]/12 rounded-full blur-3xl pointer-events-none" />
-          <div className="relative z-10 flex flex-col md:flex-row items-center justify-between gap-6">
-            <div className="flex items-center gap-5 text-center md:text-left">
-              <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-[#FF2638] to-[#990011] flex items-center justify-center text-white font-black text-2xl shadow-xl shadow-[#FF2638]/50 shrink-0 group-hover:scale-105 transition-transform">
+          <div className="relative z-10 flex flex-col md:flex-row items-center justify-between gap-5 sm:gap-6">
+            <div className="flex flex-col sm:flex-row items-center gap-4 sm:gap-5 text-center sm:text-left">
+              <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-gradient-to-tr from-[#FF2638] to-[#990011] flex items-center justify-center text-white font-black text-xl sm:text-2xl shadow-xl shadow-[#FF2638]/50 shrink-0 group-hover:scale-105 transition-transform">
                 SA
               </div>
               <div className="space-y-1">
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FF2638]/20 text-[#FF2638] font-mono text-[11px] font-bold uppercase tracking-wider border border-[#FF2638]/30">
-                  <span className="w-2 h-2 rounded-full bg-[#FF2638] animate-ping" />
-                  <span>{t.founderBadge}</span>
+                <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#FF2638]">
+                  {t.founderBadge}
                 </div>
-                <h3 className="text-xl sm:text-2xl font-black text-white uppercase tracking-tight flex items-center gap-2 justify-center md:justify-start">
-                  <span>Sohit Aarya — Developer &amp; Creator</span>
-                  <span className="text-[#FF2638]">///</span>
+                <h3 className="text-lg sm:text-2xl font-black text-white uppercase tracking-tight">
+                  Sohit Aarya — Developer &amp; Creator
                 </h3>
                 <p className="text-xs sm:text-sm text-neutral-200 font-medium">
                   {t.founderSubtitle}
@@ -85,28 +103,29 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-col sm:flex-row w-full md:w-auto items-stretch sm:items-center gap-3">
               <a
                 href="https://multipledarknews.com"
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={(e) => e.stopPropagation()}
-                className="px-5 py-3.5 rounded-2xl text-xs font-bold uppercase tracking-wider text-white bg-[#1a1a1a] hover:bg-[#252525] border border-[#333333] hover:border-[#FF2638]/60 transition-all flex items-center gap-2"
+                className="px-4 py-3 rounded-xl text-xs font-bold uppercase tracking-wider text-white bg-[#1a1a1a] hover:bg-[#252525] border border-[#333333] hover:border-[#FF2638]/60 transition-all flex items-center justify-center gap-2 min-h-[44px]"
               >
-                <Globe className="w-4 h-4 text-[#FF2638]" />
+                <Globe className="w-4 h-4 text-[#FF2638] shrink-0" />
                 <span>MultipleDarkNews.com</span>
-                <ExternalLink className="w-3.5 h-3.5 text-neutral-400" />
+                <ExternalLink className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
               </a>
 
               <button
+                type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   onNavigate('portfolio');
                 }}
-                className="px-6 py-3.5 rounded-2xl text-xs sm:text-sm font-black uppercase tracking-wider text-white bg-gradient-to-r from-[#FF2638] via-[#e61729] to-[#b30012] hover:from-[#ff3d4e] hover:to-[#cc0016] shadow-xl shadow-[#FF2638]/40 transition-all flex items-center gap-2 shrink-0 group-hover:scale-105 cursor-pointer"
+                className="px-5 py-3 rounded-xl text-xs sm:text-sm font-black uppercase tracking-wider text-white bg-gradient-to-r from-[#FF2638] via-[#e61729] to-[#b30012] hover:from-[#ff3d4e] hover:to-[#cc0016] shadow-xl shadow-[#FF2638]/40 transition-all flex items-center justify-center gap-2 shrink-0 cursor-pointer min-h-[44px]"
               >
                 <span>{t.founderCta}</span>
-                <ArrowRight className="w-4 h-4 group-hover:translate-x-1.5 transition-transform" />
+                <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
               </button>
             </div>
           </div>
@@ -130,22 +149,25 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
           {t.heroSubtitle}
         </p>
 
-        {/* Quick Search Bar */}
+        {/* Quick Search Bar (Mobile-friendly stack, desktop inline) */}
         <div className="mt-8 max-w-xl mx-auto">
-          <form onSubmit={handleSearchSubmit} className="relative">
+          <form
+            onSubmit={handleSearchSubmit}
+            className="flex flex-col sm:flex-row items-stretch gap-2 p-2 bg-[#111111] border border-[#2a2a2a] focus-within:border-[#FF2638] rounded-2xl shadow-2xl transition-colors"
+          >
             <input
               type="text"
               placeholder={t.searchPlaceholder}
               value={heroSearch}
               onChange={(e) => setHeroSearch(e.target.value)}
-              className="w-full pl-5 pr-32 py-4 bg-[#111111] border border-[#2a2a2a] focus:border-[#FF2638] rounded-2xl text-sm text-white placeholder-neutral-500 focus:outline-none shadow-2xl transition-colors font-medium"
+              className="flex-1 px-4 py-3 bg-transparent text-sm text-white placeholder-neutral-500 focus:outline-none font-medium min-h-[44px]"
             />
             <button
               type="submit"
               onClick={() => {
                 if (heroSearch.trim()) onNavigate('tool', 'pdf-compressor');
               }}
-              className="absolute right-2 top-2 bottom-2 px-6 rounded-xl bg-gradient-to-r from-[#FF2638] to-[#cc0016] hover:from-[#ff3d4e] hover:to-[#e6001a] text-white font-black text-xs uppercase tracking-wider flex items-center gap-1.5 shadow-lg shadow-[#FF2638]/40 transition-all cursor-pointer"
+              className="px-6 py-3 rounded-xl bg-gradient-to-r from-[#FF2638] to-[#cc0016] hover:from-[#ff3d4e] hover:to-[#e6001a] text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-lg shadow-[#FF2638]/40 transition-all cursor-pointer min-h-[44px] shrink-0"
             >
               <span>{t.exploreTools}</span>
               <ArrowRight className="w-3.5 h-3.5" />
@@ -168,32 +190,160 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
               <button
                 key={tag.slug}
                 onClick={() => onNavigate('category', tag.slug)}
-                className="px-3 py-1 rounded-lg bg-[#141414] hover:bg-[#1f1f1f] text-neutral-300 hover:text-white border border-[#262626] hover:border-[#FF2638]/50 transition-colors font-bold uppercase cursor-pointer"
+                className="px-3 py-1.5 rounded-lg bg-[#141414] hover:bg-[#1f1f1f] text-neutral-300 hover:text-white border border-[#262626] hover:border-[#FF2638]/50 transition-colors font-bold uppercase cursor-pointer"
               >
                 {tag.label}
               </button>
             ))}
           </div>
 
-          {/* Highlighted New Pro Workflows */}
-          <div className="flex flex-wrap items-center justify-center gap-2.5 mt-3 text-xs font-mono">
+          {/* Highlighted New Pro Workflows & PDF Store Shortcut */}
+          <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center justify-center gap-2.5 mt-4 text-xs font-mono">
             <button
-              onClick={() => onNavigate('tool', 'amazon-pinterest-affiliate')}
-              className="px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-[#240a10] to-[#160a0d] hover:from-[#330d16] hover:to-[#1f0d12] text-rose-300 hover:text-white border border-[#FF2638]/50 transition-all font-bold flex items-center gap-1.5 cursor-pointer"
+              type="button"
+              onClick={() => onNavigate('books')}
+              className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#241b09] to-[#161209] hover:from-[#30240b] hover:to-[#1f190b] text-amber-200 hover:text-white border border-amber-500/50 transition-all font-bold flex items-center justify-center gap-2 cursor-pointer min-h-[44px]"
             >
-              <Share2 className="w-3.5 h-3.5 text-[#FF2638]" />
+              <BookOpen className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>Official PDF Books Store</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('tool', 'amazon-pinterest-affiliate')}
+              className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#240a10] to-[#160a0d] hover:from-[#330d16] hover:to-[#1f0d12] text-rose-300 hover:text-white border border-[#FF2638]/50 transition-all font-bold flex items-center justify-center gap-2 cursor-pointer min-h-[44px]"
+            >
+              <Share2 className="w-4 h-4 text-[#FF2638] shrink-0" />
               <span>Amazon → Pinterest Affiliate Studio</span>
             </button>
             <button
+              type="button"
               onClick={() => onNavigate('tool', 'synthid-remover')}
-              className="px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-[#161024] to-[#0e0c18] hover:from-[#201633] hover:to-[#161224] text-sky-300 hover:text-white border border-sky-500/40 transition-all font-bold flex items-center gap-1.5 cursor-pointer"
+              className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#161024] to-[#0e0c18] hover:from-[#201633] hover:to-[#161224] text-sky-300 hover:text-white border border-sky-500/40 transition-all font-bold flex items-center justify-center gap-2 cursor-pointer min-h-[44px]"
             >
-              <ShieldCheck className="w-3.5 h-3.5 text-sky-400" />
+              <ShieldCheck className="w-4 h-4 text-sky-400 shrink-0" />
               <span>SynthID &amp; AI Watermark Remover</span>
             </button>
           </div>
         </div>
       </section>
+
+      {/* 2B. Featured Official Digital PDF Books Store Directly on Home */}
+      {books.length > 0 && (
+        <section id="home-pdf-books-store" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6 border-b border-[#222222] pb-5">
+            <div className="space-y-1.5">
+              <div className="text-xs font-mono text-amber-400 font-bold uppercase tracking-wider flex items-center gap-2">
+                <BookOpen className="w-4 h-4" />
+                <span>Digital Library · Instant PDF Download</span>
+              </div>
+              <h2 className="text-2xl sm:text-4xl font-black text-white uppercase tracking-tight">
+                PDF Books Store &amp; Guides
+              </h2>
+              <p className="text-xs sm:text-sm text-neutral-400 max-w-2xl">
+                Read free starter editions or unlock premium step-by-step playbooks &amp; bestselling PDFs with instant 1-click download.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('books')}
+              className="w-full sm:w-auto px-5 py-3 rounded-xl text-xs font-black uppercase tracking-wider text-slate-950 bg-gradient-to-r from-amber-400 to-amber-300 hover:from-amber-300 hover:to-amber-200 shadow-lg shadow-amber-500/20 transition-all flex items-center justify-center gap-2 cursor-pointer shrink-0 min-h-[44px]"
+            >
+              <BookOpen className="w-4 h-4" />
+              <span>Open Full PDF Store ({books.length})</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+            {books.slice(0, 6).map((book) => {
+              const isFree = book.priceInr <= 0;
+              return (
+                <article
+                  key={book.id}
+                  onClick={() => onNavigate('book', book.slug)}
+                  className="group rounded-2xl bg-[#111114] border border-[#242428] hover:border-amber-500/60 transition-all duration-300 overflow-hidden flex flex-col justify-between shadow-xl cursor-pointer"
+                >
+                  <div>
+                    {/* Book Cover Stage */}
+                    <div className="relative aspect-[4/3] bg-[radial-gradient(circle_at_top,_rgba(245,158,11,0.14),_rgba(17,17,20,0.96)_72%)] overflow-hidden border-b border-[#222226] flex items-center justify-center p-3">
+                      {book.coverImage ? (
+                        <img
+                          src={book.coverImage}
+                          alt={`${book.title} PDF Book Cover`}
+                          referrerPolicy="no-referrer"
+                          loading="lazy"
+                          className="relative z-10 w-full h-full object-contain drop-shadow-[0_12px_24px_rgba(0,0,0,0.75)] rounded-md group-hover:scale-[1.03] transition-transform duration-500"
+                        />
+                      ) : (
+                        <div className="relative z-10 flex flex-col items-center justify-center p-4 text-center">
+                          <BookOpen className="w-8 h-8 text-amber-400/60 mb-1.5" />
+                          <span className="text-xs font-semibold text-neutral-400 line-clamp-2">
+                            {book.title}
+                          </span>
+                        </div>
+                      )}
+                      <div className="absolute inset-x-0 bottom-0 z-20 h-8 bg-gradient-to-t from-black/40 to-transparent pointer-events-none" />
+                    </div>
+
+                    {/* Details */}
+                    <div className="p-4 sm:p-5 space-y-2">
+                      <div className="text-[11px] font-mono text-neutral-400 flex items-center gap-1.5 truncate">
+                        <span className="text-amber-400 font-semibold">{book.category}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="tabular-nums">{book.pages} pages</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{book.language}</span>
+                      </div>
+
+                      <h3 className="text-base sm:text-lg font-black text-white leading-snug line-clamp-2 group-hover:text-amber-300 transition-colors">
+                        {book.title}
+                      </h3>
+
+                      <p className="text-xs text-neutral-400 line-clamp-2 leading-relaxed">
+                        {book.subtitle || book.description}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Price & Direct Action Bar */}
+                  <div className="px-4 sm:px-5 pb-4 sm:pb-5 pt-3 border-t border-[#1e1e24] flex items-center justify-between gap-3">
+                    <div className="flex items-baseline gap-2 tabular-nums">
+                      {(() => {
+                        const priceInfo = formatBookPrice(book, 'INR');
+                        return (
+                          <>
+                            <span className={`text-base font-black ${isFree ? 'text-emerald-400' : 'text-amber-300'}`}>
+                              {isFree ? 'Free PDF' : priceInfo.current}
+                            </span>
+                            {!isFree && priceInfo.original && (
+                              <span className="text-xs text-neutral-500 line-through">
+                                {priceInfo.original}
+                              </span>
+                            )}
+                          </>
+                        );
+                      })()}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onNavigate('book', book.slug);
+                      }}
+                      className="px-3.5 py-2.5 rounded-xl text-xs font-bold text-white bg-amber-600 hover:bg-amber-500 transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer min-h-[44px]"
+                    >
+                      <span>{isFree ? 'Get Free PDF' : 'View & Buy'}</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* 3. 12 Master Category Hub Cards Grid (No redundant individual tool clutter below) */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">

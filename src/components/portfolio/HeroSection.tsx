@@ -158,46 +158,51 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
             </div>
 
             {/* Action Buttons with High-Energy Glow */}
-            <div className="flex flex-wrap items-center justify-center lg:justify-start gap-3.5 pt-3">
+            <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-center lg:justify-start gap-3 pt-3">
               <button
+                type="button"
                 onClick={onNavigateTools}
-                className="px-6 py-3.5 rounded-xl text-xs sm:text-sm font-black uppercase tracking-wider text-white bg-gradient-to-r from-[#FF2638] via-[#e61729] to-[#b30012] hover:from-[#ff3d4e] hover:to-[#cc0016] shadow-xl shadow-[#FF2638]/35 hover:shadow-[#FF2638]/60 transition-all flex items-center gap-2 cursor-pointer group active:scale-95"
+                className="w-full sm:w-auto px-6 py-3.5 rounded-xl text-xs sm:text-sm font-black uppercase tracking-wider text-white bg-gradient-to-r from-[#FF2638] via-[#e61729] to-[#b30012] hover:from-[#ff3d4e] hover:to-[#cc0016] shadow-xl shadow-[#FF2638]/35 hover:shadow-[#FF2638]/60 transition-all flex items-center justify-center gap-2 cursor-pointer group active:scale-95 min-h-[44px]"
               >
-                <Wrench className="w-4 h-4 group-hover:rotate-12 transition-transform" />
+                <Wrench className="w-4 h-4 group-hover:rotate-12 transition-transform shrink-0" />
                 <span>EXPLORE 331 TOOLS</span>
-                <ArrowRight className="w-4 h-4 group-hover:translate-x-1.5 transition-transform" />
+                <ArrowRight className="w-4 h-4 group-hover:translate-x-1.5 transition-transform shrink-0" />
               </button>
 
               <button
-                onClick={onNavigateProjects}
-                className="px-5 py-3.5 rounded-xl text-xs sm:text-sm font-bold uppercase tracking-wider text-neutral-200 hover:text-white bg-[#141414] hover:bg-[#1c1c1c] border border-[#2b2b2b] hover:border-[#FF2638]/60 transition-all flex items-center gap-2 cursor-pointer active:scale-95"
-              >
-                <span>VIEW MY WORK</span>
-              </button>
-
-              <button
+                type="button"
                 onClick={onOpenVideoEditing}
-                className="px-5 py-3.5 rounded-xl text-xs sm:text-sm font-bold uppercase tracking-wider text-white bg-[#171214] hover:bg-[#241619] border border-[#FF2638]/50 hover:border-[#FF2638] transition-all flex items-center gap-2 cursor-pointer active:scale-95"
+                className="w-full sm:w-auto px-5 py-3.5 rounded-xl text-xs sm:text-sm font-bold uppercase tracking-wider text-white bg-[#171214] hover:bg-[#241619] border border-[#FF2638]/50 hover:border-[#FF2638] transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-95 min-h-[44px]"
               >
-                <Film className="w-4 h-4 text-[#FF2638]" />
+                <Film className="w-4 h-4 text-[#FF2638] shrink-0" />
                 <span>VIDEO EDITING</span>
               </button>
 
               {onOpenBooksStore && (
                 <button
+                  type="button"
                   onClick={onOpenBooksStore}
-                  className="px-5 py-3.5 rounded-xl text-xs sm:text-sm font-bold uppercase tracking-wider text-amber-200 hover:text-white bg-[#171510] hover:bg-[#241f14] border border-amber-500/40 hover:border-amber-400 transition-all flex items-center gap-2 cursor-pointer active:scale-95"
+                  className="w-full sm:w-auto px-5 py-3.5 rounded-xl text-xs sm:text-sm font-bold uppercase tracking-wider text-amber-200 hover:text-white bg-[#171510] hover:bg-[#241f14] border border-amber-500/40 hover:border-amber-400 transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-95 min-h-[44px]"
                 >
-                  <BookOpen className="w-4 h-4 text-amber-400" />
+                  <BookOpen className="w-4 h-4 text-amber-400 shrink-0" />
                   <span>PDF BOOKS</span>
                 </button>
               )}
 
               <button
-                onClick={onNavigateContact}
-                className="px-5 py-3.5 rounded-xl text-xs sm:text-sm font-bold uppercase tracking-wider text-neutral-300 hover:text-white bg-transparent hover:bg-neutral-900 border border-neutral-800 transition-all flex items-center gap-2 cursor-pointer active:scale-95"
+                type="button"
+                onClick={onNavigateProjects}
+                className="w-full sm:w-auto px-5 py-3.5 rounded-xl text-xs sm:text-sm font-bold uppercase tracking-wider text-neutral-200 hover:text-white bg-[#141414] hover:bg-[#1c1c1c] border border-[#2b2b2b] hover:border-[#FF2638]/60 transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-95 min-h-[44px]"
               >
-                <Mail className="w-4 h-4 text-[#FF2638]" />
+                <span>VIEW MY WORK</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onNavigateContact}
+                className="w-full sm:w-auto px-5 py-3.5 rounded-xl text-xs sm:text-sm font-bold uppercase tracking-wider text-neutral-300 hover:text-white bg-transparent hover:bg-neutral-900 border border-neutral-800 transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-95 min-h-[44px]"
+              >
+                <Mail className="w-4 h-4 text-[#FF2638] shrink-0" />
                 <span>CONTACT ME</span>
               </button>
             </div>
