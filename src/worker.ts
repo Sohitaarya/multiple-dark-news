@@ -759,6 +759,48 @@ export default {
         return jsonResponse({ success: false, errors: validation.errors }, 400, request);
       }
       const orderId = `MDN-BK-${Date.now().toString(36).toUpperCase()}`;
+
+      if (effectiveMethod === 'UPI_UTR') {
+        const orderRecord: BookOrderRecord = {
+          orderId,
+          bookId: book.id,
+          bookSlug: book.slug,
+          bookTitle: book.title,
+          buyerName: validation.sanitized.buyerName,
+          buyerEmail: validation.sanitized.buyerEmail,
+          buyerPhone: validation.sanitized.buyerPhone,
+          paymentMethod: effectiveMethod,
+          referenceCode: validation.sanitized.referenceCode,
+          amountLabel: formatBookPrice(book, 'INR').current,
+          downloadsUsed: 0,
+          maxDownloads: 1,
+          createdAt: new Date().toISOString(),
+        };
+        const orders = await readEdgeStateList<BookOrderRecord>('admin-orders-v1');
+        await writeEdgeStateList('admin-orders-v1', [orderRecord, ...orders]);
+        const claims = await readEdgeStateList<DownloadSupportClaim>('admin-claims-v1');
+        const claim: DownloadSupportClaim = {
+          claimId: `MDN-CLM-${Date.now().toString(36).toUpperCase()}`,
+          bookId: book.id,
+          bookSlug: book.slug,
+          bookTitle: book.title,
+          buyerEmail: validation.sanitized.buyerEmail,
+          buyerPhone: validation.sanitized.buyerPhone,
+          paymentMethod: 'UPI_UTR',
+          referenceCode: validation.sanitized.referenceCode,
+          note: 'Pending manual UPI UTR verification by admin before download token issuance.',
+          status: 'pending',
+          createdAt: new Date().toISOString(),
+        };
+        await writeEdgeStateList('admin-claims-v1', [claim, ...claims]);
+        return jsonResponse({
+          success: true,
+          pendingVerification: true,
+          order: orderRecord,
+          message: 'UPI UTR submitted for admin verification. Once verified by admin, your download link will be emailed.',
+        }, 200, request);
+      }
+
       const secretText = env.SESSION_SECRET || 'mdn-books-edge-signing-key';
       const downloadToken = await issueEdgeBookToken(book.id, orderId, secretText);
       const orderRecord: BookOrderRecord = {

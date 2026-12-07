@@ -757,32 +757,44 @@ export const BookStorePage: React.FC<BookStorePageProps> = ({ selectedBookSlug, 
         if (res.ok) {
           const data = (await res.json()) as {
             success?: boolean;
+            pendingVerification?: boolean;
+            message?: string;
             order?: BookOrderRecord;
             downloadToken?: string;
             error?: string;
             errors?: string[];
           };
-          if (data.success && data.order) {
-            const saved = recordBookOrder({
-              orderId: data.order.orderId,
-              book: checkoutBook,
-              buyerName: data.order.buyerName,
-              buyerEmail: data.order.buyerEmail,
-              buyerPhone: data.order.buyerPhone || check.sanitized.buyerPhone,
-              paymentMethod: data.order.paymentMethod,
-              referenceCode: data.order.referenceCode,
-              amountLabel: formatBookPrice(checkoutBook, currency).current,
-              downloadToken: data.downloadToken,
-            });
-            setOrders(getBookOrders());
-            setLatestOrder({ order: saved, downloadToken: data.downloadToken });
-            await handleDownloadBookPdf(checkoutBook, 'full', {
-              buyerName: saved.buyerName,
-              buyerEmail: saved.buyerEmail,
-              orderId: saved.orderId,
-              downloadToken: data.downloadToken,
-            });
-            return;
+          if (data.success) {
+            if (data.pendingVerification) {
+              setCheckoutBusy(false);
+              setStatusMessage(data.message || 'UPI UTR submitted for admin verification. Once verified, your download link will be emailed.');
+              if (data.order) {
+                setLatestOrder({ order: data.order });
+              }
+              return;
+            }
+            if (data.order) {
+              const saved = recordBookOrder({
+                orderId: data.order.orderId,
+                book: checkoutBook,
+                buyerName: data.order.buyerName,
+                buyerEmail: data.order.buyerEmail,
+                buyerPhone: data.order.buyerPhone || check.sanitized.buyerPhone,
+                paymentMethod: data.order.paymentMethod,
+                referenceCode: data.order.referenceCode,
+                amountLabel: formatBookPrice(checkoutBook, currency).current,
+                downloadToken: data.downloadToken,
+              });
+              setOrders(getBookOrders());
+              setLatestOrder({ order: saved, downloadToken: data.downloadToken });
+              await handleDownloadBookPdf(checkoutBook, 'full', {
+                buyerName: saved.buyerName,
+                buyerEmail: saved.buyerEmail,
+                orderId: saved.orderId,
+                downloadToken: data.downloadToken,
+              });
+              return;
+            }
           }
         } else if (res.status === 403 || res.status === 400) {
           const errData = (await res.json().catch(() => ({}))) as { error?: string; errors?: string[] };

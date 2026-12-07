@@ -1032,8 +1032,8 @@ export function validateOrderVerification(input: {
 
   if (method !== 'FREE') {
     errors.push(...contact.errors);
-    if (method === 'UPI_UTR' && !/^[A-Za-z0-9_-]{8,30}$/.test(referenceCode)) {
-      errors.push('Enter a valid 8–30 character UPI UTR / Transaction Reference ID.');
+    if (method === 'UPI_UTR' && !/^[0-9]{12,16}$/.test(referenceCode)) {
+      errors.push('Please enter a valid 12-16 digit UPI UTR transaction reference number from your payment app.');
     }
     if (method === 'PAYMENT_LINK' && !/^[A-Za-z0-9_-]{6,40}$/.test(referenceCode)) {
       errors.push('Enter your Payment / Order ID from the payment confirmation.');
