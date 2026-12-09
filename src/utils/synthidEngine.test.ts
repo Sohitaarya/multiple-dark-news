@@ -4,6 +4,10 @@ import {
   detectAiSignaturesFromBytes,
   stripJpegMetadataBinary,
   stripPngMetadataBinary,
+  stripMp4MetadataBinary,
+  computeAspectPreservingVideoDimensions,
+  computeVideoTargetBitrate,
+  selectBestVideoRecorderConfig,
   neutralizeWatermarkPixels,
   buildCameraExifApp1,
   injectCameraExifIntoJpeg,
@@ -127,4 +131,106 @@ test('injectCameraExifIntoJpeg wraps clean JPEG with authentic camera tags', () 
   const text = new TextDecoder().decode(cloaked);
   assert.ok(text.includes('SONY'));
   assert.ok(text.includes('ILCE-7M4'));
+});
+
+test('computeAspectPreservingVideoDimensions keeps portrait 9:16, 1:1, and 4K ratios intact with even dims', () => {
+  const portrait = computeAspectPreservingVideoDimensions(1080, 1920);
+  assert.equal(portrait.width, 1080);
+  assert.equal(portrait.height, 1920);
+  assert.equal(portrait.aspectRatioLabel, '9:16');
+
+  const square = computeAspectPreservingVideoDimensions(1440, 1440);
+  assert.equal(square.width, 1440);
+  assert.equal(square.height, 1440);
+  assert.equal(square.aspectRatioLabel, '1:1');
+
+  const fourKPortrait = computeAspectPreservingVideoDimensions(2160, 3840);
+  assert.equal(fourKPortrait.width, 2160);
+  assert.equal(fourKPortrait.height, 3840);
+  assert.equal(fourKPortrait.aspectRatioLabel, '9:16');
+
+  const oversized = computeAspectPreservingVideoDimensions(4320, 7680, 3840);
+  assert.equal(oversized.width, 2160);
+  assert.equal(oversized.height, 3840);
+  assert.equal(oversized.aspectRatioLabel, '9:16');
+
+  const odd = computeAspectPreservingVideoDimensions(1081, 1921);
+  assert.equal(odd.width % 2, 0);
+  assert.equal(odd.height % 2, 0);
+});
+
+test('computeVideoTargetBitrate allocates adaptive high video bitrate and 192kbps audio', () => {
+  const sd = computeVideoTargetBitrate(640, 480);
+  assert.equal(sd.videoBitsPerSecond, 5_000_000);
+  assert.equal(sd.audioBitsPerSecond, 192_000);
+
+  const fhd = computeVideoTargetBitrate(1080, 1920);
+  assert.equal(fhd.videoBitsPerSecond, 12_000_000);
+  assert.equal(fhd.audioBitsPerSecond, 192_000);
+
+  const uhd = computeVideoTargetBitrate(3840, 2160);
+  assert.equal(uhd.videoBitsPerSecond, 20_000_000);
+  assert.equal(uhd.audioBitsPerSecond, 192_000);
+});
+
+test('selectBestVideoRecorderConfig prioritizes full H.264+AAC MP4 or Opus-enabled WebM and skips unsafe bare video/mp4', () => {
+  const mp4Pref = selectBestVideoRecorderConfig((m) => m.includes('avc1') && m.includes('mp4a'));
+  assert.equal(mp4Pref.ext, 'mp4');
+
+  const chromeBehavior = selectBestVideoRecorderConfig(
+    (m) => m === 'video/mp4' || m === 'video/webm; codecs="vp9,opus"'
+  );
+  assert.equal(chromeBehavior.ext, 'webm');
+  assert.ok(chromeBehavior.mimeType.includes('opus'));
+});
+
+function makeMp4Box(type: string, payload: Uint8Array): Uint8Array {
+  const size = 8 + payload.length;
+  const out = new Uint8Array(size);
+  const dv = new DataView(out.buffer);
+  dv.setUint32(0, size, false);
+  for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+  out.set(payload, 8);
+  return out;
+}
+
+test('stripMp4MetadataBinary scrubs C2PA/udta/uuid atoms in-place while preserving mdat offsets & audio/video data', () => {
+  const ftyp = makeMp4Box('ftyp', new TextEncoder().encode('isom\x00\x00\x02\x00isommp41'));
+  const mvhd = makeMp4Box('mvhd', new Uint8Array([0, 0, 0, 0, 1, 2, 3, 4]));
+  const udta = makeMp4Box('udta', new TextEncoder().encode('c2pa urn:c2pa sora deepmind'));
+  const moovPayload = new Uint8Array(mvhd.length + udta.length);
+  moovPayload.set(mvhd, 0);
+  moovPayload.set(udta, mvhd.length);
+  const moov = makeMp4Box('moov', moovPayload);
+  const mdatPayload = new Uint8Array([0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88]);
+  const mdat = makeMp4Box('mdat', mdatPayload);
+
+  const rawMp4 = new Uint8Array(ftyp.length + moov.length + mdat.length);
+  let pos = 0;
+  rawMp4.set(ftyp, pos); pos += ftyp.length;
+  rawMp4.set(moov, pos); pos += moov.length;
+  rawMp4.set(mdat, pos);
+
+  const preScan = detectAiSignaturesFromBytes(rawMp4, 'ai-reel.mp4');
+  assert.equal(preScan.isClean, false);
+  assert.equal(preScan.hasC2pa, true);
+
+  const stripped = stripMp4MetadataBinary(rawMp4);
+  assert.equal(stripped.length, rawMp4.length); // Byte-offset preserving in-place rewrite
+  assert.deepEqual(stripped.slice(rawMp4.length - mdat.length), mdat); // mdat frames & audio untouched
+
+  const postScan = detectAiSignaturesFromBytes(stripped, 'clean-reel.mp4');
+  assert.equal(postScan.isClean, true);
+  assert.equal(postScan.riskScore, 0);
+});
+
+test('detectAiSignaturesFromBytes catches AI tags located in large video file trailers', () => {
+  const huge = new Uint8Array(620_000);
+  const trailer = new TextEncoder().encode('urn:c2pa JUMBF Sora OpenAI');
+  huge.set(trailer, huge.length - trailer.length - 32);
+
+  const scan = detectAiSignaturesFromBytes(huge, 'large-video.mp4');
+  assert.equal(scan.isClean, false);
+  assert.equal(scan.hasC2pa, true);
+  assert.ok(scan.riskScore > 50);
 });

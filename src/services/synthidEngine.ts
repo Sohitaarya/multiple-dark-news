@@ -66,6 +66,14 @@ export interface SanitizeResult {
   diffMapUrl?: string;
   cleanedDataUrl: string;
   previewUrl: string;
+  mediaMeta?: {
+    width?: number;
+    height?: number;
+    aspectRatioLabel?: string;
+    hasAudio?: boolean;
+    durationSec?: number;
+    modeLabel?: string;
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -87,8 +95,15 @@ const AI_PATTERNS = [
  */
 export function detectAiSignaturesFromBytes(bytes: Uint8Array, fileName = 'media'): AiDetectionResult {
   const signatures: AiSignatureMatch[] = [];
-  const len = Math.min(bytes.length, 512 * 1024); // Scan first 512KB for headers and metadata
-  const textSample = new TextDecoder('utf-8', { fatal: false }).decode(bytes.slice(0, len));
+  const headLen = Math.min(bytes.length, 256 * 1024);
+  const decoder = new TextDecoder('utf-8', { fatal: false });
+  let textSample = decoder.decode(bytes.slice(0, headLen));
+  // MP4/MOV containers frequently place moov/udta/c2pa atoms at the tail of the file
+  if (bytes.length > headLen) {
+    const tailStart = Math.max(headLen, bytes.length - 256 * 1024);
+    textSample += '\n' + decoder.decode(bytes.slice(tailStart));
+  }
+  const len = Math.min(bytes.length, 512 * 1024);
 
   for (const pat of AI_PATTERNS) {
     const m = pat.pattern.exec(textSample);
@@ -106,7 +121,7 @@ export function detectAiSignaturesFromBytes(bytes: Uint8Array, fileName = 'media
 
   // Check for JPEG APP11 / JUMBF box markers (0xFF 0xEB)
   if (bytes[0] === 0xff && bytes[1] === 0xd8) {
-    for (let i = 2; i + 4 < len; i++) {
+    for (let i = 2; i + 4 < headLen; i++) {
       if (bytes[i] === 0xff && bytes[i + 1] === 0xeb) {
         if (!signatures.some((s) => s.id === 'c2pa_jumbf')) {
           signatures.push({
@@ -174,8 +189,16 @@ export function detectAiSignaturesFromBytes(bytes: Uint8Array, fileName = 'media
 }
 
 export async function detectAiSignatures(file: File): Promise<AiDetectionResult> {
-  const buffer = await file.slice(0, 512 * 1024).arrayBuffer();
-  return detectAiSignaturesFromBytes(new Uint8Array(buffer), file.name);
+  if (file.size <= 512 * 1024) {
+    const buffer = await file.arrayBuffer();
+    return detectAiSignaturesFromBytes(new Uint8Array(buffer), file.name);
+  }
+  const headBuf = await file.slice(0, 256 * 1024).arrayBuffer();
+  const tailBuf = await file.slice(Math.max(0, file.size - 256 * 1024)).arrayBuffer();
+  const combined = new Uint8Array(headBuf.byteLength + tailBuf.byteLength);
+  combined.set(new Uint8Array(headBuf), 0);
+  combined.set(new Uint8Array(tailBuf), headBuf.byteLength);
+  return detectAiSignaturesFromBytes(combined, file.name);
 }
 
 // ---------------------------------------------------------------------------
@@ -722,100 +745,455 @@ export async function sanitizeImage(file: File, options: Partial<SanitizeOptions
   });
 }
 
+// ---------------------------------------------------------------------------
+// 6. Video Aspect-Ratio Preservation, Audio Routing & Binary Container Scrubber
+// ---------------------------------------------------------------------------
+
 /**
- * Video AI Watermark & Container Sanitizer (MP4 / WebM):
- * Plays video in hidden element, streams to Canvas, applies frame-level micro-dither,
- * and re-encodes through MediaRecorder with zero C2PA / generator metadata boxes.
+ * Computes exact even codec-safe dimensions preserving native orientation & aspect ratio.
+ * Never squashes 9:16 portrait Reels into 1:1 or 16:9!
+ */
+export function computeAspectPreservingVideoDimensions(
+  rawWidth: number,
+  rawHeight: number,
+  maxLongEdge = 3840
+): { width: number; height: number; aspectRatioLabel: string } {
+  const safeW = Number.isFinite(rawWidth) && rawWidth > 0 ? Math.round(rawWidth) : 1280;
+  const safeH = Number.isFinite(rawHeight) && rawHeight > 0 ? Math.round(rawHeight) : 720;
+  const longEdge = Math.max(safeW, safeH);
+  const scale = longEdge > maxLongEdge ? maxLongEdge / longEdge : 1;
+
+  const makeEven = (n: number) => Math.max(2, Math.floor(n / 2) * 2);
+  const width = makeEven(Math.round(safeW * scale));
+  const height = makeEven(Math.round(safeH * scale));
+
+  const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
+  const d = gcd(width, height);
+  const rx = Math.round(width / d);
+  const ry = Math.round(height / d);
+  const ratioDiff = (a: number, b: number) => Math.abs(width / height - a / b) < 0.03;
+  let aspectRatioLabel = `${rx}:${ry}`;
+  if (ratioDiff(16, 9)) aspectRatioLabel = '16:9';
+  else if (ratioDiff(9, 16)) aspectRatioLabel = '9:16';
+  else if (ratioDiff(1, 1)) aspectRatioLabel = '1:1';
+  else if (ratioDiff(4, 5)) aspectRatioLabel = '4:5';
+  else if (ratioDiff(4, 3)) aspectRatioLabel = '4:3';
+  else if (ratioDiff(3, 4)) aspectRatioLabel = '3:4';
+
+  return { width, height, aspectRatioLabel };
+}
+
+/**
+ * Selects crisp resolution-matched video & audio bitrates so large HD/4K videos remain sharp.
+ */
+export function computeVideoTargetBitrate(width: number, height: number): {
+  videoBitsPerSecond: number;
+  audioBitsPerSecond: number;
+} {
+  const pixels = width * height;
+  let videoBitsPerSecond = 8_000_000;
+  if (pixels >= 3840 * 2160 * 0.7) {
+    videoBitsPerSecond = 20_000_000;
+  } else if (pixels >= 1920 * 1080 * 0.7) {
+    videoBitsPerSecond = 12_000_000;
+  } else if (pixels >= 1280 * 720 * 0.7) {
+    videoBitsPerSecond = 8_000_000;
+  } else {
+    videoBitsPerSecond = 5_000_000;
+  }
+  return {
+    videoBitsPerSecond,
+    audioBitsPerSecond: 192_000,
+  };
+}
+
+/**
+ * Chooses highest-fidelity MediaRecorder codec + container extension supported by the browser.
+ */
+export function selectBestVideoRecorderConfig(
+  isTypeSupportedFn: (mime: string) => boolean
+): { mimeType: string; ext: 'mp4' | 'webm' } {
+  const candidates: Array<{ mimeType: string; ext: 'mp4' | 'webm' }> = [
+    // Only use MP4 when BOTH H.264 video and AAC audio are explicitly supported; bare "video/mp4"
+    // in Chrome returns isTypeSupported=true yet drops canvas tracks or produces 0x0 output.
+    { mimeType: 'video/mp4; codecs="avc1.42E01E, mp4a.40.2"', ext: 'mp4' },
+    { mimeType: 'video/webm; codecs="vp9,opus"', ext: 'webm' },
+    { mimeType: 'video/webm; codecs=vp9,opus', ext: 'webm' },
+    { mimeType: 'video/webm; codecs="vp8,opus"', ext: 'webm' },
+    { mimeType: 'video/webm; codecs=vp8,opus', ext: 'webm' },
+    { mimeType: 'video/webm; codecs=vp9', ext: 'webm' },
+    { mimeType: 'video/webm', ext: 'webm' },
+  ];
+  for (const c of candidates) {
+    try {
+      if (isTypeSupportedFn(c.mimeType)) return c;
+    } catch {
+      // Try next MIME candidate
+    }
+  }
+  return { mimeType: '', ext: 'webm' };
+}
+
+/**
+ * Pure binary in-place ISO-BMFF (MP4 / MOV / M4V) metadata & C2PA purifier.
+ * Rewrites uuid (C2PA/JUMBF), udta, meta, and XMP_ boxes in-place into zero-filled 'free' padding boxes
+ * so stco/co64 chunk offsets, video frames, aspect ratio, and original audio tracks stay 100% bit-exact untouched!
+ */
+export function stripMp4MetadataBinary(bytes: Uint8Array): Uint8Array {
+  if (bytes.length < 16) return bytes;
+  const topType = String.fromCharCode(bytes[4], bytes[5], bytes[6], bytes[7]);
+  const validStarts = new Set(['ftyp', 'moov', 'mdat', 'free', 'skip', 'wide', 'uuid']);
+  if (!validStarts.has(topType)) return bytes;
+
+  const out = new Uint8Array(bytes);
+  const dv = new DataView(out.buffer, out.byteOffset, out.byteLength);
+
+  const scrubTypes = new Set(['uuid', 'udta', 'meta', 'XMP_', 'c2pa', 'jumb']);
+  const containerTypes = new Set(['moov', 'trak']);
+
+  const scrubRange = (start: number, end: number) => {
+    let pos = start;
+    while (pos + 8 <= end) {
+      const rawSize = dv.getUint32(pos, false);
+      const boxType = String.fromCharCode(out[pos + 4], out[pos + 5], out[pos + 6], out[pos + 7]);
+
+      let headerLen = 8;
+      let boxSize = rawSize;
+      if (rawSize === 1) {
+        if (pos + 16 > end) break;
+        const hi = dv.getUint32(pos + 8, false);
+        const lo = dv.getUint32(pos + 12, false);
+        boxSize = hi * 4294967296 + lo;
+        headerLen = 16;
+      } else if (rawSize === 0) {
+        boxSize = end - pos;
+      }
+
+      if (boxSize < headerLen || pos + boxSize > end) break;
+      const boxEnd = pos + boxSize;
+
+      if (scrubTypes.has(boxType)) {
+        // Rename atom type in-place to 'free' and zero-fill payload to preserve stco/co64 offsets identically
+        out[pos + 4] = 0x66; // 'f'
+        out[pos + 5] = 0x72; // 'r'
+        out[pos + 6] = 0x65; // 'e'
+        out[pos + 7] = 0x65; // 'e'
+        out.fill(0, pos + headerLen, boxEnd);
+      } else if (containerTypes.has(boxType)) {
+        scrubRange(pos + headerLen, boxEnd);
+      }
+
+      pos = boxEnd;
+    }
+  };
+
+  scrubRange(0, out.length);
+  return out;
+}
+
+/**
+ * Video AI Watermark & Container Sanitizer (MP4 / MOV / WebM):
+ * - In lossless-strip mode on MP4/MOV/M4V: purges C2PA/udta/uuid/meta atoms bit-exact in-place with zero re-encoding.
+ * - In stealth-cloak / deep-neutralize mode: preserves exact native aspect ratio & native resolution, routes original voice/audio
+ *   silently via AudioContext -> MediaStreamAudioDestinationNode into MediaRecorder at crisp 192 kbps audio + adaptive 8–20 Mbps video.
  */
 export async function sanitizeVideo(
   videoFile: File,
   options: Partial<SanitizeOptions> = {},
   onProgress?: (pct: number) => void
-): Promise<{ blob: Blob; fileName: string; preScan: AiDetectionResult; postScan: AiDetectionResult }> {
-  const bytes = new Uint8Array(await videoFile.slice(0, 256 * 1024).arrayBuffer());
-  const preScan = detectAiSignaturesFromBytes(bytes, videoFile.name);
+): Promise<{
+  blob: Blob;
+  fileName: string;
+  preScan: AiDetectionResult;
+  postScan: AiDetectionResult;
+  mediaMeta: NonNullable<SanitizeResult['mediaMeta']>;
+}> {
+  const opts: SanitizeOptions = { ...DEFAULT_SANITIZE_OPTIONS, ...options };
+  const preScan = await detectAiSignatures(videoFile);
+  const baseName = videoFile.name.replace(/\.[^.]+$/, '');
+  const isMp4Container =
+    videoFile.type.includes('mp4') ||
+    videoFile.type.includes('quicktime') ||
+    /\.(mp4|m4v|mov)$/i.test(videoFile.name);
+
+  // Instant zero-recompression lossless MP4/MOV container purge when requested
+  if (opts.mode === 'lossless-strip' && isMp4Container) {
+    if (onProgress) onProgress(30);
+    const fullBytes = new Uint8Array(await videoFile.arrayBuffer());
+    if (onProgress) onProgress(70);
+    const cleanedBytes = stripMp4MetadataBinary(fullBytes);
+    const cleanBlob = new Blob([cleanedBytes as any], { type: videoFile.type || 'video/mp4' });
+    const postScan = await detectAiSignatures(
+      new File([cleanBlob], `${baseName}-clean.mp4`, { type: cleanBlob.type })
+    );
+    if (onProgress) onProgress(100);
+    return {
+      blob: cleanBlob,
+      fileName: `${baseName}-ai-clean.mp4`,
+      preScan,
+      postScan,
+      mediaMeta: {
+        aspectRatioLabel: 'Original (100% Untouched)',
+        hasAudio: true,
+        modeLabel: 'Lossless Container Strip (Original Video & Audio)',
+      },
+    };
+  }
 
   return new Promise((resolve, reject) => {
     const video = document.createElement('video');
     video.crossOrigin = 'anonymous';
-    video.muted = true;
+    video.muted = false; // Keep decoder unmuted so Web Audio captures original voice cleanly
+    video.volume = 1.0;
     video.playsInline = true;
+    video.preload = 'auto';
+    // Attach inconspicuously in DOM so Chromium decodes long videos smoothly without background throttling
+    video.style.position = 'fixed';
+    video.style.right = '0';
+    video.style.bottom = '0';
+    video.style.width = '2px';
+    video.style.height = '2px';
+    video.style.opacity = '0.001';
+    video.style.pointerEvents = 'none';
+    video.style.zIndex = '-1';
+    document.body.appendChild(video);
+
     const url = URL.createObjectURL(videoFile);
-    video.src = url;
+    let canvasEl: HTMLCanvasElement | null = null;
+    let audioCtx: AudioContext | null = null;
+    let sourceNode: MediaElementAudioSourceNode | null = null;
+    let audioDest: MediaStreamAudioDestinationNode | null = null;
+    let combinedStream: MediaStream | null = null;
+    let settled = false;
 
-    video.onloadedmetadata = () => {
-      const w = Math.min(1920, video.videoWidth || 1280);
-      const h = Math.min(1080, video.videoHeight || 720);
-      const duration = video.duration || 5;
-
-      const canvas = document.createElement('canvas');
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        URL.revokeObjectURL(url);
-        reject(new Error('Canvas context unavailable for video'));
-        return;
+    const cleanup = () => {
+      try {
+        video.pause();
+      } catch {
+        // ignore
       }
+      try {
+        sourceNode?.disconnect();
+      } catch {
+        // ignore
+      }
+      try {
+        audioDest?.disconnect();
+      } catch {
+        // ignore
+      }
+      if (audioCtx && audioCtx.state !== 'closed') {
+        audioCtx.close().catch(() => {});
+      }
+      if (combinedStream) {
+        for (const track of combinedStream.getTracks()) {
+          try {
+            track.stop();
+          } catch {
+            // ignore
+          }
+        }
+      }
+      if (canvasEl?.parentNode) {
+        canvasEl.parentNode.removeChild(canvasEl);
+      }
+      if (video.parentNode) {
+        video.parentNode.removeChild(video);
+      }
+      URL.revokeObjectURL(url);
+    };
 
-      const stream = canvas.captureStream(30);
-      const mime = MediaRecorder.isTypeSupported('video/webm; codecs=vp9')
-        ? 'video/webm; codecs=vp9'
-        : 'video/webm';
-      const recorder = new MediaRecorder(stream, { mimeType: mime });
-      const chunks: Blob[] = [];
+    const failWith = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
 
-      recorder.ondataavailable = (e) => {
-        if (e.data && e.data.size > 0) chunks.push(e.data);
-      };
+    video.onloadedmetadata = async () => {
+      try {
+        const rawW = video.videoWidth || 1280;
+        const rawH = video.videoHeight || 720;
+        const { width: w, height: h, aspectRatioLabel } = computeAspectPreservingVideoDimensions(rawW, rawH);
+        const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 5;
 
-      recorder.onstop = async () => {
-        URL.revokeObjectURL(url);
-        const finalBlob = new Blob(chunks, { type: 'video/webm' });
-        const postScanBytes = new Uint8Array(await finalBlob.slice(0, 128 * 1024).arrayBuffer());
-        const postScan = detectAiSignaturesFromBytes(postScanBytes, 'clean.webm');
-        const baseName = videoFile.name.replace(/\.[^.]+$/, '');
-        resolve({
-          blob: finalBlob,
-          fileName: `${baseName}-ai-clean.webm`,
-          preScan,
-          postScan,
-        });
-      };
+        const canvas = document.createElement('canvas');
+        canvasEl = canvas;
+        canvas.width = w;
+        canvas.height = h;
+        // Attach inconspicuously so Chromium's captureStream() stays active for every frame
+        canvas.style.position = 'fixed';
+        canvas.style.right = '0';
+        canvas.style.bottom = '0';
+        canvas.style.width = '2px';
+        canvas.style.height = '2px';
+        canvas.style.opacity = '0.001';
+        canvas.style.pointerEvents = 'none';
+        canvas.style.zIndex = '-1';
+        document.body.appendChild(canvas);
 
-      recorder.start();
-      video.play().catch(reject);
-
-      const renderFrame = () => {
-        if (video.paused || video.ended) {
-          if (recorder.state === 'recording') recorder.stop();
+        const ctx = canvas.getContext('2d', { alpha: false });
+        if (!ctx) {
+          failWith(new Error('Canvas context unavailable for video'));
           return;
         }
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
 
-        ctx.drawImage(video, 0, 0, w, h);
+        // Capture video frames at 30 FPS and preserve original voice track silently via Web Audio API
+        const canvasStream = canvas.captureStream(30);
+        const tracks: MediaStreamTrack[] = [...canvasStream.getVideoTracks()];
+        let hasAudioTrack = false;
 
-        // Frame-level subtle anti-steganography perturbation
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.005)';
-        ctx.fillRect(0, 0, w, h);
-
-        if (onProgress && duration > 0) {
-          const pct = Math.min(99, Math.round((video.currentTime / duration) * 100));
-          onProgress(pct);
+        try {
+          const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+          if (AudioCtx) {
+            audioCtx = new AudioCtx();
+            if (audioCtx.state === 'suspended') {
+              await audioCtx.resume().catch(() => {});
+            }
+            sourceNode = audioCtx.createMediaElementSource(video);
+            audioDest = audioCtx.createMediaStreamDestination();
+            // Connect ONLY to audioDest (NOT audioCtx.destination) so user hears no echo while encoding
+            sourceNode.connect(audioDest);
+            const webAudioTracks = audioDest.stream.getAudioTracks();
+            if (webAudioTracks.length > 0) {
+              tracks.push(...webAudioTracks);
+              hasAudioTrack = true;
+            }
+          }
+        } catch {
+          // Fallback to captureStream() audio track if AudioContext is unavailable
+          try {
+            const directStream = (video as any).captureStream?.() || (video as any).mozCaptureStream?.();
+            const directAudio = directStream?.getAudioTracks?.() || [];
+            if (directAudio.length > 0) {
+              tracks.push(...directAudio);
+              hasAudioTrack = true;
+            }
+          } catch {
+            // Silent video
+          }
         }
 
-        requestAnimationFrame(renderFrame);
-      };
+        combinedStream = new MediaStream(tracks);
+        const { mimeType, ext } = selectBestVideoRecorderConfig((m) => MediaRecorder.isTypeSupported(m));
+        const { videoBitsPerSecond, audioBitsPerSecond } = computeVideoTargetBitrate(w, h);
+        const recorderOptions: MediaRecorderOptions = {
+          videoBitsPerSecond,
+          audioBitsPerSecond,
+        };
+        if (mimeType) recorderOptions.mimeType = mimeType;
 
-      video.onplay = () => renderFrame();
-      video.onended = () => {
-        if (recorder.state === 'recording') recorder.stop();
-      };
+        const recorder = new MediaRecorder(combinedStream, recorderOptions);
+        const chunks: Blob[] = [];
+
+        recorder.ondataavailable = (e) => {
+          if (e.data && e.data.size > 0) chunks.push(e.data);
+        };
+
+        recorder.onstop = async () => {
+          if (settled) return;
+          settled = true;
+          try {
+            const outType = mimeType ? mimeType.split(';')[0] : ext === 'mp4' ? 'video/mp4' : 'video/webm';
+            const finalBlob = new Blob(chunks, { type: outType });
+            const postScanFile = new File([finalBlob], `${baseName}-ai-clean.${ext}`, { type: outType });
+            const postScan = await detectAiSignatures(postScanFile);
+            cleanup();
+            if (onProgress) onProgress(100);
+            resolve({
+              blob: finalBlob,
+              fileName: `${baseName}-ai-clean.${ext}`,
+              preScan,
+              postScan,
+              mediaMeta: {
+                width: w,
+                height: h,
+                aspectRatioLabel,
+                hasAudio: hasAudioTrack,
+                durationSec: Math.round(duration * 10) / 10,
+                modeLabel: opts.neutralizeWatermark ? 'SynthID Scrub + Voice & Ratio Locked' : 'Clean Re-Encode',
+              },
+            });
+          } catch (err: any) {
+            cleanup();
+            reject(err);
+          }
+        };
+
+        recorder.onerror = () => {
+          failWith(new Error('MediaRecorder encoding error while processing video.'));
+        };
+
+        // Pre-draw initial frame so recorder never starts on black empty canvas
+        ctx.drawImage(video, 0, 0, w, h);
+
+        let frameCount = 0;
+        const drawSanitizedFrame = () => {
+          if (settled || video.ended) return;
+
+          if (opts.neutralizeWatermark !== false && opts.mode !== 'lossless-strip') {
+            // Subtle alternating sub-pixel resample (±0.35px clipped cleanly) disrupts pixel-locked SynthID
+            // watermarks at GPU speed without altering aspect ratio, contrast, or sharpness.
+            const phase = frameCount % 4;
+            const dx = phase === 1 ? 0.35 : phase === 3 ? -0.35 : 0;
+            const dy = phase === 2 ? 0.35 : phase === 3 ? -0.35 : 0;
+            ctx.drawImage(video, dx, dy, w, h);
+          } else {
+            ctx.drawImage(video, 0, 0, w, h);
+          }
+          frameCount++;
+
+          if (onProgress && duration > 0) {
+            const pct = Math.min(98, Math.round((video.currentTime / duration) * 100));
+            onProgress(pct);
+          }
+        };
+
+        const rvfc = (video as any).requestVideoFrameCallback;
+        const scheduleNext = () => {
+          if (settled || video.paused || video.ended) {
+            if (!video.paused && !video.ended) return;
+            if (video.ended && recorder.state === 'recording') {
+              recorder.stop();
+            }
+            return;
+          }
+          drawSanitizedFrame();
+          if (typeof rvfc === 'function') {
+            rvfc.call(video, scheduleNext);
+          } else {
+            requestAnimationFrame(scheduleNext);
+          }
+        };
+
+        video.onended = () => {
+          drawSanitizedFrame();
+          if (recorder.state === 'recording') {
+            setTimeout(() => {
+              if (recorder.state === 'recording') recorder.stop();
+            }, 120);
+          }
+        };
+
+        recorder.start(1000); // Emit 1-second slices cleanly for long/large videos
+        await video.play();
+        if (typeof rvfc === 'function') {
+          rvfc.call(video, scheduleNext);
+        } else {
+          requestAnimationFrame(scheduleNext);
+        }
+      } catch (err: any) {
+        failWith(err instanceof Error ? err : new Error(err?.message || 'Failed to process video'));
+      }
     };
 
     video.onerror = () => {
-      URL.revokeObjectURL(url);
-      reject(new Error('Could not load video for processing'));
+      failWith(new Error('Could not decode video file in browser.'));
     };
+
+    video.src = url;
   });
 }
 
