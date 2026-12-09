@@ -5,6 +5,7 @@ import {
   stripJpegMetadataBinary,
   stripPngMetadataBinary,
   stripMp4MetadataBinary,
+  stripWebmMetadataBinary,
   computeAspectPreservingVideoDimensions,
   computeVideoTargetBitrate,
   selectBestVideoRecorderConfig,
@@ -233,4 +234,63 @@ test('detectAiSignaturesFromBytes catches AI tags located in large video file tr
   assert.equal(scan.isClean, false);
   assert.equal(scan.hasC2pa, true);
   assert.ok(scan.riskScore > 50);
+});
+
+test('stripMp4MetadataBinary also clears AI generator names inside mdia/hdlr and free atoms', () => {
+  const ftyp = makeMp4Box('ftyp', new TextEncoder().encode('isom\x00\x00\x02\x00isommp41'));
+  // hdlr payload: version+flags(4) + pre_defined(4) + handler_type(4) + reserved(12) = 24 bytes + name
+  const hdlrHeader = new Uint8Array(24);
+  hdlrHeader.set(new TextEncoder().encode('vide'), 8);
+  const hdlrName = new TextEncoder().encode('Google DeepMind SynthID Veo\0');
+  const hdlrPayload = new Uint8Array(24 + hdlrName.length);
+  hdlrPayload.set(hdlrHeader, 0);
+  hdlrPayload.set(hdlrName, 24);
+  const hdlr = makeMp4Box('hdlr', hdlrPayload);
+  const mdia = makeMp4Box('mdia', hdlr);
+  const trak = makeMp4Box('trak', mdia);
+  const moov = makeMp4Box('moov', trak);
+  const freeBox = makeMp4Box('free', new TextEncoder().encode('c2pa trainedAlgorithmicMedia'));
+
+  const rawMp4 = new Uint8Array(ftyp.length + moov.length + freeBox.length);
+  let pos = 0;
+  rawMp4.set(ftyp, pos); pos += ftyp.length;
+  rawMp4.set(moov, pos); pos += moov.length;
+  rawMp4.set(freeBox, pos);
+
+  assert.equal(detectAiSignaturesFromBytes(rawMp4, 'veo.mp4').isClean, false);
+  const cleaned = stripMp4MetadataBinary(rawMp4);
+  assert.equal(cleaned.length, rawMp4.length);
+  assert.equal(detectAiSignaturesFromBytes(cleaned, 'clean.mp4').isClean, true);
+});
+
+test('stripWebmMetadataBinary purges WritingApp/MuxingApp AI tags while keeping Cluster video/audio frames bit-exact', () => {
+  const ebmlBody = new Uint8Array([0x42, 0x86, 0x81, 0x01]);
+  const writingPayload = new TextEncoder().encode('Google-DeepMind-Veo-SynthID');
+  // WritingApp ID: 0x57 0x41, size VINT (0x80 | len)
+  const writingElem = new Uint8Array([0x57, 0x41, 0x80 | writingPayload.length, ...writingPayload]);
+  // Info ID: 0x15 0x49 0xA9 0x66
+  const infoElem = new Uint8Array([0x15, 0x49, 0xa9, 0x66, 0x80 | writingElem.length, ...writingElem]);
+  // Cluster ID: 0x1F 0x43 0xB6 0x75 + simulated Opus audio & VP9 frame bytes
+  const clusterPayload = new Uint8Array([0xe7, 0x81, 0x00, 0xa3, 0x84, 0xaa, 0xbb, 0xcc, 0xdd]);
+  const clusterElem = new Uint8Array([0x1f, 0x43, 0xb6, 0x75, 0x80 | clusterPayload.length, ...clusterPayload]);
+
+  const segPayloadLen = infoElem.length + clusterElem.length;
+  const webm = new Uint8Array(
+    4 + 1 + ebmlBody.length + 4 + 1 + segPayloadLen
+  );
+  let p = 0;
+  webm.set([0x1a, 0x45, 0xdf, 0xa3, 0x80 | ebmlBody.length, ...ebmlBody], p);
+  p += 5 + ebmlBody.length;
+  webm.set([0x18, 0x53, 0x80, 0x67, 0x80 | segPayloadLen], p);
+  p += 5;
+  webm.set(infoElem, p);
+  p += infoElem.length;
+  const clusterOffset = p;
+  webm.set(clusterElem, p);
+
+  assert.equal(detectAiSignaturesFromBytes(webm, 'veo.webm').isClean, false);
+  const cleaned = stripWebmMetadataBinary(webm);
+  assert.equal(cleaned.length, webm.length);
+  assert.deepEqual(cleaned.slice(clusterOffset), clusterElem); // Cluster frames & audio untouched!
+  assert.equal(detectAiSignaturesFromBytes(cleaned, 'clean.webm').isClean, true);
 });

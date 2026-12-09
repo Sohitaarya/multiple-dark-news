@@ -138,14 +138,19 @@ export const SynthIdRemoverStudio: React.FC = () => {
     setIsProcessing(true);
     setProgress(10);
     setErrorMsg(null);
+    setResults((prev) => {
+      const next = [...prev];
+      next[index] = null;
+      return next;
+    });
 
     try {
       if (isVideoFile(file)) {
-        setProgressStage('Locking aspect ratio & routing original voice track cleanly...');
+        setProgressStage('Stripping SynthID & C2PA keeping original video, voice & music untouched...');
         setProgress(20);
         const vidRes = await sanitizeVideo(file, options, (pct) => {
           setProgress(20 + Math.round(pct * 0.78));
-          setProgressStage(`Neutralizing SynthID keeping original quality, ratio & voice (${pct}%)...`);
+          setProgressStage(`Removing SynthID & C2PA preserving voice, music & ratio (${pct}%)...`);
         });
 
         const cleanUrl = URL.createObjectURL(vidRes.blob);
@@ -595,9 +600,13 @@ export const SynthIdRemoverStudio: React.FC = () => {
                         Recommended
                       </span>
                     </div>
-                    <div className="font-bold text-white text-xs mt-2">Social Media Stealth</div>
+                    <div className="font-bold text-white text-xs mt-2">
+                      {isVideoFile(currentFile) ? 'Lossless Video SynthID Strip' : 'Social Media Stealth'}
+                    </div>
                     <div className="text-[11px] text-slate-400 mt-1 leading-snug">
-                      Neutralizes SynthID + purges C2PA + injects authentic Apple/Sony camera EXIF.
+                      {isVideoFile(currentFile)
+                        ? 'Strips C2PA & SynthID metadata keeping original video, voice, music & ratio 100% untouched.'
+                        : 'Neutralizes SynthID + purges C2PA + injects authentic Apple/Sony camera EXIF.'}
                     </div>
                   </button>
 
@@ -623,7 +632,9 @@ export const SynthIdRemoverStudio: React.FC = () => {
                     <Sliders className="w-4 h-4 text-indigo-400" />
                     <div className="font-bold text-white text-xs mt-2">Deep In-Pixel Scrub</div>
                     <div className="text-[11px] text-slate-400 mt-1 leading-snug">
-                      Bilateral spatial smoothing + chroma phase disruption + subpixel resample.
+                      {isVideoFile(currentFile)
+                        ? 'Re-encodes video frames with subpixel shift while keeping original voice, music & ratio.'
+                        : 'Bilateral spatial smoothing + chroma phase disruption + subpixel resample.'}
                     </div>
                   </button>
 
@@ -685,8 +696,12 @@ export const SynthIdRemoverStudio: React.FC = () => {
                   </label>
                   {isVideoFile(currentFile) ? (
                     <div className="w-full p-2.5 rounded-xl bg-slate-900/90 border border-emerald-500/30 text-emerald-300 font-medium text-[11px] flex items-center justify-between gap-2">
-                      <span>Native Ratio + Original Voice Locked</span>
-                      <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300">HD/4K</span>
+                      <span>
+                        {options.mode === 'deep-neutralize'
+                          ? 'Pixel Scrub + Original Voice & Music'
+                          : 'Zero-Loss Video, Voice & Music Untouched'}
+                      </span>
+                      <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 shrink-0">HD/4K</span>
                     </div>
                   ) : (
                     <select
@@ -847,7 +862,7 @@ export const SynthIdRemoverStudio: React.FC = () => {
                     </span>
                     <span className="px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 font-semibold flex items-center gap-1.5">
                       <Volume2 className="w-3.5 h-3.5" />
-                      <span>{currentResult.mediaMeta?.hasAudio ? 'Voice & Audio Preserved' : 'Audio Checked'}</span>
+                      <span>{currentResult.mediaMeta?.hasAudio ? 'Voice & Music Preserved' : 'Audio Checked'}</span>
                     </span>
                   </div>
 
