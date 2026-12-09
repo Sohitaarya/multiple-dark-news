@@ -30,6 +30,7 @@ import {
 import JSZip from 'jszip';
 import {
   detectAiSignatures,
+  detectVideoContainerByMagicBytes,
   sanitizeImage,
   sanitizeVideo,
   createDemoAiImage,
@@ -42,7 +43,7 @@ import {
 } from '../../services/synthidEngine';
 
 const isVideoFile = (file: File | null | undefined): boolean =>
-  Boolean(file && (file.type.includes('video') || /\.(mp4|webm|mov|m4v|mkv|avi)$/i.test(file.name)));
+  Boolean(file && (file.type.includes('video') || /\.(mp4|webm|mov|m4v|mkv|avi|3gp)$/i.test(file.name)));
 
 const isVideoSanitizeResult = (res: SanitizeResult | null | undefined, file: File | null | undefined): boolean =>
   Boolean(
@@ -60,6 +61,7 @@ export const SynthIdRemoverStudio: React.FC = () => {
   const [progressStage, setProgressStage] = useState<string>('');
   const [results, setResults] = useState<(SanitizeResult | null)[]>([]);
   const [preScans, setPreScans] = useState<(AiDetectionResult | null)[]>([]);
+  const [detectedVideoFlags, setDetectedVideoFlags] = useState<boolean[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copied, setCopied] = useState<boolean>(false);
 
@@ -77,16 +79,28 @@ export const SynthIdRemoverStudio: React.FC = () => {
   const currentFile = selectedFiles[activeFileIndex] || null;
   const currentResult = results[activeFileIndex] || null;
   const currentPreScan = preScans[activeFileIndex] || null;
-  const currentIsVideo = isVideoSanitizeResult(currentResult, currentFile);
+  const currentIsVideoFile = isVideoFile(currentFile) || Boolean(detectedVideoFlags[activeFileIndex]);
+  const currentIsVideo = currentIsVideoFile || isVideoSanitizeResult(currentResult, currentFile);
 
-  // Scan file whenever selected
+  // Scan file & inspect magic bytes whenever selected
   useEffect(() => {
     if (!currentFile) return;
     if (preScans[activeFileIndex]) return;
 
     let isMounted = true;
-    detectAiSignatures(currentFile).then((scan) => {
+    Promise.all([
+      detectAiSignatures(currentFile),
+      currentFile.slice(0, Math.min(32, currentFile.size)).arrayBuffer(),
+    ]).then(([scan, headBuf]) => {
       if (isMounted) {
+        const isVidMagic =
+          isVideoFile(currentFile) ||
+          detectVideoContainerByMagicBytes(new Uint8Array(headBuf), currentFile.type, currentFile.name) !== 'other';
+        setDetectedVideoFlags((prev) => {
+          const next = [...prev];
+          next[activeFileIndex] = isVidMagic;
+          return next;
+        });
         setPreScans((prev) => {
           const next = [...prev];
           next[activeFileIndex] = scan;
@@ -111,6 +125,7 @@ export const SynthIdRemoverStudio: React.FC = () => {
     setSelectedFiles((prev) => [...prev, ...files]);
     setResults((prev) => [...prev, ...new Array(files.length).fill(null)]);
     setPreScans((prev) => [...prev, ...new Array(files.length).fill(null)]);
+    setDetectedVideoFlags((prev) => [...prev, ...files.map((f) => isVideoFile(f))]);
     setErrorMsg(null);
   };
 
@@ -140,12 +155,18 @@ export const SynthIdRemoverStudio: React.FC = () => {
     setErrorMsg(null);
     setResults((prev) => {
       const next = [...prev];
+      const prevUrl = next[index]?.cleanedDataUrl;
+      if (prevUrl && prevUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(prevUrl);
+      }
       next[index] = null;
       return next;
     });
 
     try {
-      if (isVideoFile(file)) {
+      const headBytes = new Uint8Array(await file.slice(0, Math.min(32, file.size)).arrayBuffer());
+      const resolvedAsVideo = isVideoFile(file) || detectVideoContainerByMagicBytes(headBytes, file.type, file.name) !== 'other';
+      if (resolvedAsVideo) {
         setProgressStage('Stripping SynthID & C2PA keeping original video, voice & music untouched...');
         setProgress(20);
         const vidRes = await sanitizeVideo(file, options, (pct) => {
@@ -213,7 +234,9 @@ export const SynthIdRemoverStudio: React.FC = () => {
       setProgress(Math.round(((i + 1) / selectedFiles.length) * 100));
       try {
         const file = selectedFiles[i];
-        if (isVideoFile(file)) {
+        const headBytes = new Uint8Array(await file.slice(0, Math.min(32, file.size)).arrayBuffer());
+        const resolvedAsVideo = isVideoFile(file) || detectVideoContainerByMagicBytes(headBytes, file.type, file.name) !== 'other';
+        if (resolvedAsVideo) {
           const vidRes = await sanitizeVideo(file, options);
           const cleanUrl = URL.createObjectURL(vidRes.blob);
           const sanResult: SanitizeResult = {
@@ -428,14 +451,14 @@ export const SynthIdRemoverStudio: React.FC = () => {
                     key={`${f.name}-${idx}`}
                     type="button"
                     onClick={() => setActiveFileIndex(idx)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-2 transition-all shrink-0 cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-2 min-w-0 transition-all shrink-0 cursor-pointer ${
                       isCurrent
                         ? 'bg-rose-600 text-white font-bold shadow-md'
                         : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
                     }`}
                   >
-                    {isVideoFile(f) ? <Film className="w-3.5 h-3.5" /> : <Layers className="w-3.5 h-3.5" />}
-                    <span className="truncate max-w-[130px]">{f.name}</span>
+                    {(isVideoFile(f) || detectedVideoFlags[idx]) ? <Film className="w-3.5 h-3.5 shrink-0" /> : <Layers className="w-3.5 h-3.5 shrink-0" />}
+                    <span className="truncate max-w-[125px] sm:max-w-[165px]">{f.name}</span>
                     {isCleaned && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
                   </button>
                 );
@@ -465,9 +488,15 @@ export const SynthIdRemoverStudio: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
+                  results.forEach((r) => {
+                    if (r?.cleanedDataUrl && r.cleanedDataUrl.startsWith('blob:')) {
+                      URL.revokeObjectURL(r.cleanedDataUrl);
+                    }
+                  });
                   setSelectedFiles([]);
                   setResults([]);
                   setPreScans([]);
+                  setDetectedVideoFlags([]);
                 }}
                 className="p-1.5 rounded-xl bg-slate-900 hover:bg-red-500/20 text-slate-400 hover:text-red-400 border border-slate-800 cursor-pointer"
                 title="Clear all files"
@@ -601,10 +630,10 @@ export const SynthIdRemoverStudio: React.FC = () => {
                       </span>
                     </div>
                     <div className="font-bold text-white text-xs mt-2">
-                      {isVideoFile(currentFile) ? 'Lossless Video SynthID Strip' : 'Social Media Stealth'}
+                      {currentIsVideo ? 'Lossless Video SynthID Strip' : 'Social Media Stealth'}
                     </div>
                     <div className="text-[11px] text-slate-400 mt-1 leading-snug">
-                      {isVideoFile(currentFile)
+                      {currentIsVideo
                         ? 'Strips C2PA & SynthID metadata keeping original video, voice, music & ratio 100% untouched.'
                         : 'Neutralizes SynthID + purges C2PA + injects authentic Apple/Sony camera EXIF.'}
                     </div>
@@ -632,8 +661,8 @@ export const SynthIdRemoverStudio: React.FC = () => {
                     <Sliders className="w-4 h-4 text-indigo-400" />
                     <div className="font-bold text-white text-xs mt-2">Deep In-Pixel Scrub</div>
                     <div className="text-[11px] text-slate-400 mt-1 leading-snug">
-                      {isVideoFile(currentFile)
-                        ? 'Re-encodes video frames with subpixel shift while keeping original voice, music & ratio.'
+                      {currentIsVideo
+                        ? 'Re-encodes video frames with subpixel shift + Direct PCM voice, music & ratio lock.'
                         : 'Bilateral spatial smoothing + chroma phase disruption + subpixel resample.'}
                     </div>
                   </button>
@@ -692,16 +721,18 @@ export const SynthIdRemoverStudio: React.FC = () => {
                 <div>
                   <label className="block text-slate-400 font-semibold mb-1.5 flex items-center gap-1.5">
                     <Layers className="w-3.5 h-3.5 text-indigo-400" />
-                    <span>{isVideoFile(currentFile) ? 'Video Export Mode' : 'Output Media Container'}</span>
+                    <span>{currentIsVideo ? 'Video Export Mode' : 'Output Media Container'}</span>
                   </label>
-                  {isVideoFile(currentFile) ? (
+                  {currentIsVideo ? (
                     <div className="w-full p-2.5 rounded-xl bg-slate-900/90 border border-emerald-500/30 text-emerald-300 font-medium text-[11px] flex items-center justify-between gap-2">
                       <span>
                         {options.mode === 'deep-neutralize'
-                          ? 'Pixel Scrub + Original Voice & Music'
-                          : 'Zero-Loss Video, Voice & Music Untouched'}
+                          ? 'Direct PCM Voice & BGM Lock + Pixel Scrub'
+                          : 'Zero-Loss MP4/WebM: Voice, BGM & Ratio 100% Untouched'}
                       </span>
-                      <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 shrink-0">HD/4K</span>
+                      <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 shrink-0">
+                        {options.mode === 'deep-neutralize' ? 'PCM+OPUS' : 'ORIGINAL'}
+                      </span>
                     </div>
                   ) : (
                     <select

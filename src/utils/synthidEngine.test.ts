@@ -9,6 +9,8 @@ import {
   computeAspectPreservingVideoDimensions,
   computeVideoTargetBitrate,
   selectBestVideoRecorderConfig,
+  detectVideoContainerByMagicBytes,
+  computeAudioBufferRms,
   neutralizeWatermarkPixels,
   buildCameraExifApp1,
   injectCameraExifIntoJpeg,
@@ -174,15 +176,41 @@ test('computeVideoTargetBitrate allocates adaptive high video bitrate and 192kbp
   assert.equal(uhd.audioBitsPerSecond, 192_000);
 });
 
-test('selectBestVideoRecorderConfig prioritizes full H.264+AAC MP4 or Opus-enabled WebM and skips unsafe bare video/mp4', () => {
-  const mp4Pref = selectBestVideoRecorderConfig((m) => m.includes('avc1') && m.includes('mp4a'));
-  assert.equal(mp4Pref.ext, 'mp4');
+test('selectBestVideoRecorderConfig prioritizes Opus WebM over Chrome MP4 muxer, skips bare video/mp4, and keeps Safari AAC MP4 fallback', () => {
+  const safariBehavior = selectBestVideoRecorderConfig((m) => m.includes('avc1') && m.includes('mp4a'));
+  assert.equal(safariBehavior.ext, 'mp4');
 
-  const chromeBehavior = selectBestVideoRecorderConfig(
-    (m) => m === 'video/mp4' || m === 'video/webm; codecs="vp9,opus"'
+  const chromeWithMp4Support = selectBestVideoRecorderConfig(
+    (m) => m === 'video/mp4' || m === 'video/mp4; codecs="avc1.42E01E, mp4a.40.2"' || m === 'video/webm; codecs="vp9,opus"'
   );
-  assert.equal(chromeBehavior.ext, 'webm');
-  assert.ok(chromeBehavior.mimeType.includes('opus'));
+  assert.equal(chromeWithMp4Support.ext, 'webm');
+  assert.ok(chromeWithMp4Support.mimeType.includes('opus'));
+
+  const bareMp4Skipped = selectBestVideoRecorderConfig((m) => m === 'video/mp4' || m === 'video/webm; codecs="vp8,opus"');
+  assert.equal(bareMp4Skipped.ext, 'webm');
+});
+
+test('detectVideoContainerByMagicBytes identifies MP4 and WebM headers even when MIME and extension are missing', () => {
+  const mp4Header = new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]); // ....ftypisom
+  assert.equal(detectVideoContainerByMagicBytes(mp4Header, '', 'upload.bin'), 'mp4');
+
+  const webmHeader = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01]);
+  assert.equal(detectVideoContainerByMagicBytes(webmHeader, 'application/octet-stream', 'clip'), 'webm');
+
+  assert.equal(detectVideoContainerByMagicBytes(new Uint8Array([0, 0, 0, 0]), 'video/quicktime', 'reel.mov'), 'mp4');
+  assert.equal(detectVideoContainerByMagicBytes(new Uint8Array([0, 0, 0, 0]), 'video/x-msvideo', 'clip.avi'), 'other');
+});
+
+test('computeAudioBufferRms distinguishes silent vs unmuted voice/music signals', () => {
+  const silent = new Float32Array(1024);
+  assert.equal(computeAudioBufferRms([silent]), 0);
+
+  const tone = new Float32Array(1024);
+  for (let i = 0; i < tone.length; i++) {
+    tone[i] = Math.sin((2 * Math.PI * i) / 32) * 0.5;
+  }
+  const rms = computeAudioBufferRms([tone]);
+  assert.ok(rms > 0.3 && rms < 0.4, `Expected sine RMS ~0.35, got ${rms}`);
 });
 
 function makeMp4Box(type: string, payload: Uint8Array): Uint8Array {
@@ -294,3 +322,35 @@ test('stripWebmMetadataBinary purges WritingApp/MuxingApp AI tags while keeping 
   assert.deepEqual(cleaned.slice(clusterOffset), clusterElem); // Cluster frames & audio untouched!
   assert.equal(detectAiSignaturesFromBytes(cleaned, 'clean.webm').isClean, true);
 });
+
+test('stripWebmMetadataBinary converts Tags master containers into valid EBML Void (0xEC) boxes', () => {
+  const ebmlBody = new Uint8Array([0x42, 0x86, 0x81, 0x01]);
+  const tagPayload = new TextEncoder().encode('Google DeepMind SynthID c2pa');
+  // Tags master ID: 0x12 0x54 0xC3 0x67
+  const tagsElem = new Uint8Array([0x12, 0x54, 0xc3, 0x67, 0x80 | tagPayload.length, ...tagPayload]);
+  const clusterPayload = new Uint8Array([0xe7, 0x81, 0x00, 0xa3, 0x84, 0x01, 0x02, 0x03, 0x04]);
+  const clusterElem = new Uint8Array([0x1f, 0x43, 0xb6, 0x75, 0x80 | clusterPayload.length, ...clusterPayload]);
+
+  const segPayloadLen = tagsElem.length + clusterElem.length;
+  const webm = new Uint8Array(4 + 1 + ebmlBody.length + 4 + 1 + segPayloadLen);
+  let p = 0;
+  webm.set([0x1a, 0x45, 0xdf, 0xa3, 0x80 | ebmlBody.length, ...ebmlBody], p);
+  p += 5 + ebmlBody.length;
+  webm.set([0x18, 0x53, 0x80, 0x67, 0x80 | segPayloadLen], p);
+  p += 5;
+  const tagsOffset = p;
+  webm.set(tagsElem, p);
+  p += tagsElem.length;
+  const clusterOffset = p;
+  webm.set(clusterElem, p);
+
+  assert.equal(detectAiSignaturesFromBytes(webm, 'ai-tags.webm').isClean, false);
+  const cleaned = stripWebmMetadataBinary(webm);
+  assert.equal(cleaned.length, webm.length);
+  // Void element (0xEC) + 1-byte size matching exact original tagsElem byte span
+  assert.equal(cleaned[tagsOffset], 0xec);
+  assert.equal(cleaned[tagsOffset + 1], 0x80 | (tagsElem.length - 2));
+  assert.deepEqual(cleaned.slice(clusterOffset), clusterElem);
+  assert.equal(detectAiSignaturesFromBytes(cleaned, 'clean.webm').isClean, true);
+});
+

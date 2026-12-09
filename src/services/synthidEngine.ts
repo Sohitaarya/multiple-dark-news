@@ -809,18 +809,20 @@ export function computeVideoTargetBitrate(width: number, height: number): {
 
 /**
  * Chooses highest-fidelity MediaRecorder codec + container extension supported by the browser.
+ * Prioritizes WebM + Opus over Chrome's experimental video/mp4 MediaRecorder muxer because
+ * Chrome's MP4 muxer frequently drops or mutes WebAudio MediaStreamAudioDestinationNode tracks,
+ * while Safari cleanly falls back to H.264 + AAC MP4.
  */
 export function selectBestVideoRecorderConfig(
   isTypeSupportedFn: (mime: string) => boolean
 ): { mimeType: string; ext: 'mp4' | 'webm' } {
   const candidates: Array<{ mimeType: string; ext: 'mp4' | 'webm' }> = [
-    // Only use MP4 when BOTH H.264 video and AAC audio are explicitly supported; bare "video/mp4"
-    // in Chrome returns isTypeSupported=true yet drops canvas tracks or produces 0x0 output.
-    { mimeType: 'video/mp4; codecs="avc1.42E01E, mp4a.40.2"', ext: 'mp4' },
     { mimeType: 'video/webm; codecs="vp9,opus"', ext: 'webm' },
     { mimeType: 'video/webm; codecs=vp9,opus', ext: 'webm' },
     { mimeType: 'video/webm; codecs="vp8,opus"', ext: 'webm' },
     { mimeType: 'video/webm; codecs=vp8,opus', ext: 'webm' },
+    // Safari fallback (does not support WebM Opus; natively muxes H.264 + AAC)
+    { mimeType: 'video/mp4; codecs="avc1.42E01E, mp4a.40.2"', ext: 'mp4' },
     { mimeType: 'video/webm; codecs=vp9', ext: 'webm' },
     { mimeType: 'video/webm', ext: 'webm' },
   ];
@@ -832,6 +834,67 @@ export function selectBestVideoRecorderConfig(
     }
   }
   return { mimeType: '', ext: 'webm' };
+}
+
+/**
+ * Inspects file magic bytes (with MIME & extension fallback) so MP4/MOV/WebM/MKV
+ * videos always route to zero-loss container scrubbing even if MIME metadata is missing.
+ */
+export function detectVideoContainerByMagicBytes(
+  headerBytes: Uint8Array,
+  mimeType = '',
+  fileName = ''
+): 'mp4' | 'webm' | 'other' {
+  if (headerBytes.length >= 8) {
+    const boxType = String.fromCharCode(headerBytes[4], headerBytes[5], headerBytes[6], headerBytes[7]);
+    if (['ftyp', 'moov', 'mdat', 'wide', 'free', 'skip'].includes(boxType)) {
+      return 'mp4';
+    }
+    if (
+      headerBytes[0] === 0x1a &&
+      headerBytes[1] === 0x45 &&
+      headerBytes[2] === 0xdf &&
+      headerBytes[3] === 0xa3
+    ) {
+      return 'webm';
+    }
+  }
+
+  const lowerMime = mimeType.toLowerCase();
+  const rawExt = fileName.split('?')[0].split('.').pop()?.toLowerCase() || '';
+  if (
+    lowerMime.includes('mp4') ||
+    lowerMime.includes('quicktime') ||
+    ['mp4', 'm4v', 'mov', '3gp'].includes(rawExt)
+  ) {
+    return 'mp4';
+  }
+  if (
+    lowerMime.includes('webm') ||
+    lowerMime.includes('matroska') ||
+    ['webm', 'mkv'].includes(rawExt)
+  ) {
+    return 'webm';
+  }
+  return 'other';
+}
+
+/**
+ * Computes sampled RMS signal level across decoded PCM audio channels.
+ */
+export function computeAudioBufferRms(channels: Float32Array[]): number {
+  let sumSq = 0;
+  let count = 0;
+  for (const ch of channels) {
+    if (!ch || ch.length === 0) continue;
+    const step = Math.max(1, Math.floor(ch.length / 4096));
+    for (let i = 0; i < ch.length; i += step) {
+      const s = ch[i];
+      sumSq += s * s;
+      count++;
+    }
+  }
+  return count > 0 ? Math.sqrt(sumSq / count) : 0;
 }
 
 /**
@@ -955,7 +1018,51 @@ export function stripWebmMetadataBinary(bytes: Uint8Array, inPlace = false): Uin
     return { size, len, unknown: allOnes };
   };
 
-  const scrubEbmlRange = (start: number, end: number) => {
+    const writeEbmlVoid = (startPos: number, endPos: number) => {
+      const totalLen = endPos - startPos;
+      if (totalLen < 2) return;
+      out[startPos] = 0xec; // EBML Void element (1-byte ID)
+      const rem = totalLen - 1;
+      let sizeLen = 1;
+      if (rem <= 127) sizeLen = 1;
+      else if (rem <= 16383) sizeLen = 2;
+      else if (rem <= 2097152) sizeLen = 3;
+      else if (rem <= 268435456) sizeLen = 4;
+      else sizeLen = 8;
+
+      const payloadLen = rem - sizeLen;
+      if (sizeLen === 1) {
+        out[startPos + 1] = 0x80 | payloadLen;
+      } else if (sizeLen === 2) {
+        const val = 0x4000 | payloadLen;
+        out[startPos + 1] = (val >> 8) & 0xff;
+        out[startPos + 2] = val & 0xff;
+      } else if (sizeLen === 3) {
+        const val = 0x200000 | payloadLen;
+        out[startPos + 1] = (val >> 16) & 0xff;
+        out[startPos + 2] = (val >> 8) & 0xff;
+        out[startPos + 3] = val & 0xff;
+      } else if (sizeLen === 4) {
+        out[startPos + 1] = 0x10 | ((payloadLen >>> 24) & 0x0f);
+        out[startPos + 2] = (payloadLen >>> 16) & 0xff;
+        out[startPos + 3] = (payloadLen >>> 8) & 0xff;
+        out[startPos + 4] = payloadLen & 0xff;
+      } else {
+        const hi = Math.floor(payloadLen / 4294967296);
+        const lo = payloadLen >>> 0;
+        out[startPos + 1] = 0x01;
+        out[startPos + 2] = (hi >>> 16) & 0xff;
+        out[startPos + 3] = (hi >>> 8) & 0xff;
+        out[startPos + 4] = hi & 0xff;
+        out[startPos + 5] = (lo >>> 24) & 0xff;
+        out[startPos + 6] = (lo >>> 16) & 0xff;
+        out[startPos + 7] = (lo >>> 8) & 0xff;
+        out[startPos + 8] = lo & 0xff;
+      }
+      out.fill(0, startPos + 1 + sizeLen, endPos);
+    };
+
+    const scrubEbmlRange = (start: number, end: number) => {
     let pos = start;
     while (pos < end) {
       const idInfo = readVintId(pos, end);
@@ -974,10 +1081,9 @@ export function stripWebmMetadataBinary(bytes: Uint8Array, inPlace = false): Uin
       } else if (id === 0x4d80 || id === 0x5741 || id === 0x7ba9) {
         // MuxingApp (0x4D80), WritingApp (0x5741), Title (0x7BA9): overwrite payload cleanly with neutral spaces
         out.fill(0x20, dataStart, elemEnd);
-      } else if (id === 0x1254c367 || id === 0x1941a469) {
-        // Tags (0x1254C367) or Attachments (0x1941A469): overwrite 4-byte ID in-place with Void(0xEC) padding + spaces
-        // Note: 0xEC is 1-byte Void ID; convert Tags/Attachments contents safely by zeroing tag string payloads or filling spaces
-        out.fill(0x20, dataStart, elemEnd);
+      } else if ((id === 0x1254c367 || id === 0x1941a469) && !sizeInfo.unknown) {
+        // Tags (0x1254C367) or Attachments (0x1941A469): replace master container in-place with valid EBML Void (0xEC)
+        writeEbmlVoid(pos, elemEnd);
       }
       // Clusters (0x1F43B675) and Tracks (0x1654AE6B) are skipped untouched!
 
@@ -1031,10 +1137,12 @@ async function probeVideoDimensions(blob: Blob): Promise<{ width?: number; heigh
 }
 
 /**
- * Video AI Watermark & Container Sanitizer (MP4 / MOV / WebM):
- * - In lossless-strip mode on MP4/MOV/M4V: purges C2PA/udta/uuid/meta atoms bit-exact in-place with zero re-encoding.
- * - In stealth-cloak / deep-neutralize mode: preserves exact native aspect ratio & native resolution, routes original voice/audio
- *   silently via AudioContext -> MediaStreamAudioDestinationNode into MediaRecorder at crisp 192 kbps audio + adaptive 8–20 Mbps video.
+ * Video AI Watermark & Container Sanitizer (MP4 / MOV / WebM / MKV):
+ * - Default mode ('stealth-cloak' & 'lossless-strip'): purges C2PA/udta/uuid/meta/Info/Tags atoms bit-exact in-place
+ *   using magic-byte detection with zero re-encoding -> 100% untouched video frames, aspect ratio, voice, and background music.
+ * - Explicit 'deep-neutralize' mode: decodes original voice + background music directly via AudioContext.decodeAudioData()
+ *   into a clean stereo/mono PCM AudioBuffer (immune to browser unmuted autoplay mutes & hardware decoder zeros!),
+ *   plays muted Canvas video frames with subtle SynthID spatial disruption, and muxes both via Opus-first MediaRecorder.
  */
 export async function sanitizeVideo(
   videoFile: File,
@@ -1049,18 +1157,9 @@ export async function sanitizeVideo(
 }> {
   const opts: SanitizeOptions = { ...DEFAULT_SANITIZE_OPTIONS, ...options };
   const baseName = videoFile.name.replace(/\.[^.]+$/, '');
-  const rawExt = videoFile.name.split('.').pop()?.toLowerCase() || '';
-  const isMp4Container =
-    videoFile.type.includes('mp4') ||
-    videoFile.type.includes('quicktime') ||
-    ['mp4', 'm4v', 'mov', '3gp'].includes(rawExt);
-  const isWebmContainer =
-    videoFile.type.includes('webm') ||
-    videoFile.type.includes('matroska') ||
-    ['webm', 'mkv'].includes(rawExt);
+  const rawExt = videoFile.name.split('?')[0].split('.').pop()?.toLowerCase() || '';
 
   // IMPORTANT: Create & resume AudioContext synchronously NOW while user click gesture is active!
-  // If created inside async video.onloadedmetadata, browsers keep AudioContext suspended -> MUTED audio!
   let preUnlockedAudioCtx: AudioContext | null = null;
   if (opts.mode === 'deep-neutralize' && typeof window !== 'undefined') {
     const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
@@ -1076,10 +1175,14 @@ export async function sanitizeVideo(
     }
   }
 
+  const headSlice = new Uint8Array(await videoFile.slice(0, Math.min(32, videoFile.size)).arrayBuffer());
+  const containerKind = detectVideoContainerByMagicBytes(headSlice, videoFile.type, videoFile.name);
+  const isMp4Container = containerKind === 'mp4';
+  const isWebmContainer = containerKind === 'webm';
+
   const preScan = await detectAiSignatures(videoFile);
 
   // DEFAULT ZERO-LOSS VIDEO MODE: Keep original video frames, aspect ratio, voice, and background music 100% untouched!
-  // Only deep-neutralize explicitly triggers Canvas/WebAudio re-encoding.
   if (opts.mode !== 'deep-neutralize' && (isMp4Container || isWebmContainer)) {
     if (preUnlockedAudioCtx && preUnlockedAudioCtx.state !== 'closed') {
       preUnlockedAudioCtx.close().catch(() => {});
@@ -1118,14 +1221,31 @@ export async function sanitizeVideo(
     };
   }
 
+  // DEEP IN-PIXEL SCRUB MODE:
+  // Step 1: Decode original voice & background music directly from file bytes into raw PCM AudioBuffer.
+  // Because decodeAudioData extracts the audio track independently of <video>.muted playback,
+  // mobile/desktop autoplay blocks and hardware decoder zero-audio bugs can NEVER mute the output!
+  let decodedAudioBuffer: AudioBuffer | null = null;
+  if (preUnlockedAudioCtx) {
+    try {
+      const audioBytes = await videoFile.arrayBuffer();
+      const candidateBuf = await preUnlockedAudioCtx.decodeAudioData(audioBytes);
+      if (candidateBuf && candidateBuf.numberOfChannels > 0 && candidateBuf.length > 0) {
+        decodedAudioBuffer = candidateBuf;
+      }
+    } catch {
+      decodedAudioBuffer = null;
+    }
+  }
+
   return new Promise((resolve, reject) => {
     const video = document.createElement('video');
     video.crossOrigin = 'anonymous';
-    video.muted = false; // Keep decoder unmuted so original voice & background music stream cleanly
-    video.volume = 1.0;
+    // When PCM AudioBuffer was extracted directly, keep <video> muted so play() NEVER gets blocked by autoplay policy!
+    video.muted = Boolean(decodedAudioBuffer);
+    video.volume = decodedAudioBuffer ? 0 : 1.0;
     video.playsInline = true;
     video.preload = 'auto';
-    // Attach inconspicuously in DOM so Chromium decodes long videos smoothly without background throttling
     video.style.position = 'fixed';
     video.style.right = '0';
     video.style.bottom = '0';
@@ -1139,9 +1259,11 @@ export async function sanitizeVideo(
     const url = URL.createObjectURL(videoFile);
     let canvasEl: HTMLCanvasElement | null = null;
     let audioCtx: AudioContext | null = preUnlockedAudioCtx;
-    let sourceNode: MediaElementAudioSourceNode | null = null;
+    let bufferSourceNode: AudioBufferSourceNode | null = null;
+    let elementSourceNode: MediaElementAudioSourceNode | null = null;
     let keepAliveOsc: OscillatorNode | null = null;
     let keepAliveGain: GainNode | null = null;
+    let silentMonitorGain: GainNode | null = null;
     let audioDest: MediaStreamAudioDestinationNode | null = null;
     let combinedStream: MediaStream | null = null;
     let settled = false;
@@ -1149,6 +1271,12 @@ export async function sanitizeVideo(
     const cleanup = () => {
       try {
         video.pause();
+      } catch {
+        // ignore
+      }
+      try {
+        bufferSourceNode?.stop();
+        bufferSourceNode?.disconnect();
       } catch {
         // ignore
       }
@@ -1164,7 +1292,12 @@ export async function sanitizeVideo(
         // ignore
       }
       try {
-        sourceNode?.disconnect();
+        silentMonitorGain?.disconnect();
+      } catch {
+        // ignore
+      }
+      try {
+        elementSourceNode?.disconnect();
       } catch {
         // ignore
       }
@@ -1231,7 +1364,6 @@ export async function sanitizeVideo(
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
 
-        // Capture video frames at 30 FPS and preserve original voice + background music via unlocked Web Audio API
         const canvasStream = canvas.captureStream(30);
         const tracks: MediaStreamTrack[] = [...canvasStream.getVideoTracks()];
         let hasAudioTrack = false;
@@ -1245,17 +1377,45 @@ export async function sanitizeVideo(
             if (audioCtx.state === 'suspended') {
               await audioCtx.resume().catch(() => {});
             }
-            sourceNode = audioCtx.createMediaElementSource(video);
+
+            // Try one more decode if initial context wasn't ready
+            if (!decodedAudioBuffer) {
+              try {
+                const retryBuf = await audioCtx.decodeAudioData(await videoFile.arrayBuffer());
+                if (retryBuf && retryBuf.numberOfChannels > 0 && retryBuf.length > 0) {
+                  decodedAudioBuffer = retryBuf;
+                  video.muted = true;
+                  video.volume = 0;
+                }
+              } catch {
+                decodedAudioBuffer = null;
+              }
+            }
+
             audioDest = audioCtx.createMediaStreamDestination();
-            // Route original voice & background music straight to MediaRecorder destination (silent to user speakers)
-            sourceNode.connect(audioDest);
+
             // Sub-audible PCM keepalive prevents browser MediaRecorder from dropping audio clock at t=0
             keepAliveOsc = audioCtx.createOscillator();
             keepAliveGain = audioCtx.createGain();
             keepAliveGain.gain.value = 0.00001;
             keepAliveOsc.connect(keepAliveGain);
             keepAliveGain.connect(audioDest);
+
+            // Silent gain sink connected to audioCtx.destination ensures Chromium actively pumps the WebAudio graph
+            silentMonitorGain = audioCtx.createGain();
+            silentMonitorGain.gain.value = 0;
+            keepAliveGain.connect(silentMonitorGain);
+            silentMonitorGain.connect(audioCtx.destination);
             keepAliveOsc.start();
+
+            if (decodedAudioBuffer) {
+              bufferSourceNode = audioCtx.createBufferSource();
+              bufferSourceNode.buffer = decodedAudioBuffer;
+              bufferSourceNode.connect(audioDest);
+            } else {
+              elementSourceNode = audioCtx.createMediaElementSource(video);
+              elementSourceNode.connect(audioDest);
+            }
 
             const webAudioTracks = audioDest.stream.getAudioTracks();
             if (webAudioTracks.length > 0) {
@@ -1264,7 +1424,6 @@ export async function sanitizeVideo(
             }
           }
         } catch {
-          // Fallback to captureStream() audio track if AudioContext is unavailable
           try {
             const directStream = (video as any).captureStream?.() || (video as any).mozCaptureStream?.();
             const directAudio = directStream?.getAudioTracks?.() || [];
@@ -1273,7 +1432,7 @@ export async function sanitizeVideo(
               hasAudioTrack = true;
             }
           } catch {
-            // Silent video
+            // Video may be naturally silent
           }
         }
 
@@ -1314,7 +1473,9 @@ export async function sanitizeVideo(
                 aspectRatioLabel,
                 hasAudio: hasAudioTrack,
                 durationSec: Math.round(duration * 10) / 10,
-                modeLabel: opts.neutralizeWatermark ? 'SynthID Scrub + Voice & Ratio Locked' : 'Clean Re-Encode',
+                modeLabel: decodedAudioBuffer
+                  ? 'Deep Pixel Scrub + Direct PCM Voice & BGM Lock'
+                  : 'Deep Pixel Scrub + WebAudio Stream Lock',
               },
             });
           } catch (err: any) {
@@ -1327,6 +1488,16 @@ export async function sanitizeVideo(
           failWith(new Error('MediaRecorder encoding error while processing video.'));
         };
 
+        // Ensure at least the first video frame is decoded before starting MediaRecorder
+        if (video.readyState < 2) {
+          await new Promise<void>((res) => {
+            const done = () => res();
+            video.addEventListener('loadeddata', done, { once: true });
+            video.addEventListener('canplay', done, { once: true });
+            setTimeout(done, 1500);
+          });
+        }
+
         // Pre-draw initial frame so recorder never starts on black empty canvas
         ctx.drawImage(video, 0, 0, w, h);
 
@@ -1335,8 +1506,6 @@ export async function sanitizeVideo(
           if (settled || video.ended) return;
 
           if (opts.neutralizeWatermark !== false && opts.mode !== 'lossless-strip') {
-            // Subtle alternating sub-pixel resample (±0.35px clipped cleanly) disrupts pixel-locked SynthID
-            // watermarks at GPU speed without altering aspect ratio, contrast, or sharpness.
             const phase = frameCount % 4;
             const dx = phase === 1 ? 0.35 : phase === 3 ? -0.35 : 0;
             const dy = phase === 2 ? 0.35 : phase === 3 ? -0.35 : 0;
@@ -1352,46 +1521,70 @@ export async function sanitizeVideo(
           }
         };
 
+        let framePumpInterval: ReturnType<typeof setInterval> | null = null;
+        let lastFrameAt = 0;
+
         const stopRecorderCleanly = () => {
+          if (framePumpInterval) {
+            clearInterval(framePumpInterval);
+            framePumpInterval = null;
+          }
           if (recorder.state === 'recording') {
-            try {
-              recorder.requestData();
-            } catch {
-              // ignore
-            }
+            // Do NOT call recorder.requestData() immediately before stop() — Chromium's vp9/opus muxer can drop frames/emit 0-byte blobs.
+            // MediaRecorder.stop() automatically flushes all remaining video + audio packets cleanly in final dataavailable.
             recorder.stop();
           }
         };
 
-        const rvfc = (video as any).requestVideoFrameCallback;
         const scheduleNext = () => {
           if (settled || video.paused || video.ended) {
             if (!video.paused && !video.ended) return;
-            if (video.ended) stopRecorderCleanly();
+            if (video.ended) setTimeout(stopRecorderCleanly, 180);
             return;
           }
+          lastFrameAt = performance.now();
           drawSanitizedFrame();
-          if (typeof rvfc === 'function') {
-            rvfc.call(video, scheduleNext);
-          } else {
-            requestAnimationFrame(scheduleNext);
-          }
+          requestAnimationFrame(scheduleNext);
         };
 
         video.onended = () => {
           drawSanitizedFrame();
+          if (framePumpInterval) {
+            clearInterval(framePumpInterval);
+            framePumpInterval = null;
+          }
           if (recorder.state === 'recording') {
-            setTimeout(stopRecorderCleanly, 150);
+            setTimeout(stopRecorderCleanly, 220);
           }
         };
 
-        recorder.start(250); // Flush slices every 250ms for both short reels and long videos
+        recorder.start(250);
         await video.play();
-        if (typeof rvfc === 'function') {
-          rvfc.call(video, scheduleNext);
-        } else {
-          requestAnimationFrame(scheduleNext);
+        if (bufferSourceNode && audioCtx) {
+          try {
+            if (audioCtx.state === 'suspended') await audioCtx.resume().catch(() => {});
+            bufferSourceNode.start(0, Math.max(0, video.currentTime || 0));
+          } catch {
+            // ignore if already ended
+          }
         }
+        drawSanitizedFrame();
+        lastFrameAt = performance.now();
+        requestAnimationFrame(scheduleNext);
+        framePumpInterval = setInterval(() => {
+          if (settled || video.ended) {
+            if (framePumpInterval) {
+              clearInterval(framePumpInterval);
+              framePumpInterval = null;
+            }
+            if (video.ended) setTimeout(stopRecorderCleanly, 180);
+            return;
+          }
+          if (!video.paused && performance.now() - lastFrameAt > 50) {
+            lastFrameAt = performance.now();
+            drawSanitizedFrame();
+          }
+        }, 33);
       } catch (err: any) {
         failWith(err instanceof Error ? err : new Error(err?.message || 'Failed to process video'));
       }
